@@ -1,0 +1,444 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Check,
+  Copy,
+  Globe2,
+  Play,
+  Plus,
+  Radio,
+  Shield,
+  Trash2,
+  Users,
+  X,
+} from 'lucide-react';
+import { BIOME_LIST, BiomeId } from '../game/data/biomes';
+import { FACTION_LIST, FactionId, FACTIONS } from '../game/data/factions';
+import { MAP_SIZE_LIST, MapSizeId, TEAM_PALETTE } from '../game/data/mapPresets';
+import { generateRandomMapSeed } from '../game/simulation/mapGenerator';
+import { AiDifficulty, GameModeId, MatchConfig } from '../game/simulation/types';
+
+interface MultiplayerLobbyModalProps {
+  initialConfig: MatchConfig;
+  onStartMatch: (config: MatchConfig) => void;
+  onClose: () => void;
+  onPlayClick?: () => void;
+}
+
+interface LobbySlot {
+  id: string;
+  name: string;
+  isHuman: boolean;
+  factionId: FactionId;
+  colorIndex: number;
+  ready: boolean;
+}
+
+function generateRoomCode(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let out = 'NW-';
+  for (let i = 0; i < 4; i++) {
+    out += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return out;
+}
+
+export const MultiplayerLobbyModal: React.FC<MultiplayerLobbyModalProps> = ({
+  initialConfig,
+  onStartMatch,
+  onClose,
+  onPlayClick,
+}) => {
+  const [roomName, setRoomName] = useState('OPERATION NEON VANGUARD · SECTOR 09');
+  const [roomCode] = useState<string>(() => generateRoomCode());
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [mapSizeId, setMapSizeId] = useState<MapSizeId>(initialConfig.mapSizeId);
+  const [biomeId, setBiomeId] = useState<BiomeId>(initialConfig.biomeId);
+  const [difficulty, setDifficulty] = useState<AiDifficulty>(initialConfig.difficulty);
+  const [seed, setSeed] = useState<number>(() => initialConfig.seed || generateRandomMapSeed());
+
+  const [slots, setSlots] = useState<LobbySlot[]>(() => {
+    const initialTotal = Math.max(2, Math.min(8, initialConfig.teamCount || 4));
+    const list: LobbySlot[] = [
+      {
+        id: 'player-1',
+        name: 'ผู้บัญชาการหลัก (คุณ)',
+        isHuman: true,
+        factionId: initialConfig.playerFactionId,
+        colorIndex: initialConfig.playerTeamColorIndex ?? 0,
+        ready: true,
+      },
+    ];
+    for (let i = 1; i < initialTotal; i++) {
+      const f = FACTION_LIST[i % FACTION_LIST.length].id;
+      list.push({
+        id: `cmd-${i + 1}`,
+        name: `กองบัญชาการยุทธการ #${i + 1} (AI)`,
+        isHuman: false,
+        factionId: f,
+        colorIndex: (i + 1) % TEAM_PALETTE.length,
+        ready: true,
+      });
+    }
+    return list;
+  });
+
+  const playerSlot = slots[0];
+  const allReady = useMemo(() => slots.every((s) => s.ready), [slots]);
+
+  const handleCopyCode = () => {
+    try {
+      void navigator.clipboard?.writeText(roomCode);
+    } catch {
+      // Clipboard may be restricted in iframe
+    }
+    setCopiedCode(true);
+    onPlayClick?.();
+    window.setTimeout(() => setCopiedCode(false), 1800);
+  };
+
+  const handleAddSlot = () => {
+    if (slots.length >= 8) return;
+    const idx = slots.length;
+    setSlots((prev) => [
+      ...prev,
+      {
+        id: `cmd-${Date.now()}-${idx}`,
+        name: `กองบัญชาการยุทธการ #${idx + 1} (AI)`,
+        isHuman: false,
+        factionId: FACTION_LIST[idx % FACTION_LIST.length].id,
+        colorIndex: idx % TEAM_PALETTE.length,
+        ready: true,
+      },
+    ]);
+    onPlayClick?.();
+  };
+
+  const handleRemoveSlot = (id: string) => {
+    if (slots.length <= 2) return;
+    setSlots((prev) => prev.filter((s) => s.id !== id));
+    onPlayClick?.();
+  };
+
+  const updateSlot = (id: string, patch: Partial<LobbySlot>) => {
+    setSlots((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
+    onPlayClick?.();
+  };
+
+  const handleLaunch = () => {
+    const enemyFactions = new Set(slots.slice(1).map((s) => s.factionId));
+    const aiFactionMode: 'random' | FactionId =
+      enemyFactions.size === 1 ? [...enemyFactions][0] : 'random';
+    onStartMatch({
+      mapSizeId,
+      biomeId,
+      seed,
+      teamCount: slots.length,
+      playerFactionId: playerSlot.factionId,
+      playerTeamColorIndex: playerSlot.colorIndex,
+      aiFactionMode,
+      difficulty,
+      gameMode: GameModeId.Skirmish,
+      campaignMissionId: undefined,
+    });
+  };
+
+  return (
+    <div
+      className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-[#03070e]/92 p-2 sm:p-5"
+      onClick={onClose}
+    >
+      <div
+        className="nw-command-frame nw-chamfer nw-modal-enter flex max-h-[92dvh] w-full max-w-5xl flex-col overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-sky-400/25 bg-[#060d18] px-4 py-3 sm:px-6">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center border border-sky-400/50 bg-[#0b192c] text-sky-300">
+              <Radio className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="font-mono text-[11px] font-semibold tracking-[0.2em] text-sky-400 uppercase">
+                TACTICAL MULTIPLAYER COMMAND ROOM · CO-OP &amp; SKIRMISH LOBBY
+              </div>
+              <h2 className="font-display text-lg font-bold text-white sm:text-2xl">
+                ห้องยุทธการมัลติเพลเยอร์และสมรภูมิหลายกองกำลัง
+              </h2>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleCopyCode}
+              className="nw-btn flex cursor-pointer items-center gap-1.5 px-3 py-1.5 font-mono text-xs font-bold text-cyan-200"
+            >
+              {copiedCode ? <Check className="h-3.5 w-3.5 text-emerald-300" /> : <Copy className="h-3.5 w-3.5" />}
+              <span>รหัสห้อง: {roomCode}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="nw-btn flex cursor-pointer items-center gap-1 px-3 py-1.5 font-mono text-xs font-bold text-slate-200"
+            >
+              <X className="h-4 w-4" />
+              ปิด
+            </button>
+          </div>
+        </div>
+
+        {/* Body */}
+        <div className="nw-scroll grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-y-auto p-4 sm:p-6 lg:grid-cols-[1.25fr_0.95fr]">
+          {/* Left: Commander Roster */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 font-display text-sm font-bold tracking-wider text-sky-300 uppercase">
+                <Users className="h-4 w-4" />
+                รายชื่อผู้บัญชาการในห้อง ({slots.length}/8 กองกำลัง)
+              </div>
+              <button
+                type="button"
+                disabled={slots.length >= 8}
+                onClick={handleAddSlot}
+                className="nw-btn flex cursor-pointer items-center gap-1 px-2.5 py-1 font-mono text-xs font-bold text-sky-200 disabled:opacity-40"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                เพิ่มกองกำลัง
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              {slots.map((slot, idx) => {
+                const f = FACTIONS[slot.factionId];
+                const teamColor = TEAM_PALETTE[slot.colorIndex % TEAM_PALETTE.length];
+                return (
+                  <div
+                    key={slot.id}
+                    className="flex flex-wrap items-center justify-between gap-2 border border-slate-700/80 bg-[#091423] px-3 py-2.5"
+                    style={{
+                      borderColor: slot.isHuman ? `${f.primaryHex}88` : undefined,
+                    }}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <span
+                        className="flex h-7 w-7 items-center justify-center border font-mono text-xs font-bold text-white"
+                        style={{
+                          backgroundColor: `${teamColor.hex}33`,
+                          borderColor: teamColor.hex,
+                        }}
+                      >
+                        {idx + 1}
+                      </span>
+                      <div>
+                        <div className="text-xs font-bold text-white">{slot.name}</div>
+                        <div className="font-mono text-[10px] text-slate-400">
+                          {slot.isHuman ? 'HOST · ผู้เล่นควบคุม' : `AI COMMANDER · ${difficulty.toUpperCase()}`}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        value={slot.factionId}
+                        onChange={(e) =>
+                          updateSlot(slot.id, { factionId: e.target.value as FactionId })
+                        }
+                        className="border border-slate-700 bg-[#0c1a2e] px-2 py-1 font-mono text-xs font-bold text-slate-100"
+                      >
+                        {FACTION_LIST.map((fac) => (
+                          <option key={fac.id} value={fac.id}>
+                            {fac.name}
+                          </option>
+                        ))}
+                      </select>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateSlot(slot.id, {
+                            colorIndex: (slot.colorIndex + 1) % TEAM_PALETTE.length,
+                          })
+                        }
+                        className="flex cursor-pointer items-center gap-1 border border-slate-700 bg-[#0c1a2e] px-2 py-1 font-mono text-[11px] text-slate-200 hover:border-sky-400"
+                        title="เปลี่ยนสีทีม"
+                      >
+                        <span
+                          className="inline-block h-3 w-3 border border-white/40"
+                          style={{ backgroundColor: teamColor.hex }}
+                        />
+                        สี
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => updateSlot(slot.id, { ready: !slot.ready })}
+                        className={`cursor-pointer border px-2 py-1 font-mono text-[11px] font-bold ${
+                          slot.ready
+                            ? 'border-emerald-500/60 bg-emerald-950/50 text-emerald-300'
+                            : 'border-amber-500/60 bg-amber-950/40 text-amber-300'
+                        }`}
+                      >
+                        {slot.ready ? 'พร้อมรบ' : 'รอเตรียมตัว'}
+                      </button>
+
+                      {!slot.isHuman && slots.length > 2 && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveSlot(slot.id)}
+                          className="cursor-pointer border border-rose-500/40 bg-rose-950/30 p-1 text-rose-300 hover:border-rose-400"
+                          title="นำออกจากห้อง"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Right: Battlefield & Match Settings */}
+          <div className="space-y-4 border border-slate-800 bg-[#07111e] p-4">
+            <div className="flex items-center gap-2 font-display text-sm font-bold tracking-wider text-sky-300 uppercase">
+              <Globe2 className="h-4 w-4" />
+              การตั้งค่าสมรภูมิและยุทธวิธี
+            </div>
+
+            <div>
+              <label className="mb-1 block font-mono text-[11px] text-slate-400">ชื่อห้องยุทธการ</label>
+              <input
+                type="text"
+                value={roomName}
+                onChange={(e) => setRoomName(e.target.value)}
+                className="w-full border border-slate-700 bg-[#0b1829] px-3 py-2 font-mono text-xs text-white"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1.5 block font-mono text-[11px] text-slate-400">ขนาดแผนที่</label>
+              <div className="grid grid-cols-2 gap-1.5">
+                {MAP_SIZE_LIST.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => {
+                      setMapSizeId(m.id);
+                      onPlayClick?.();
+                    }}
+                    className={`cursor-pointer border px-2.5 py-2 text-left font-mono text-xs transition-colors ${
+                      mapSizeId === m.id
+                        ? 'border-sky-400 bg-sky-500/20 text-white'
+                        : 'border-slate-700/80 bg-[#0b1829] text-slate-300 hover:border-slate-500'
+                    }`}
+                  >
+                    <div className="font-bold">{m.nameTh}</div>
+                    <div className="text-[10px] text-slate-400">{m.sizeLabel}</div>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1.5 block font-mono text-[11px] text-slate-400">ภูมิประเทศสมรภูมิ</label>
+              <div className="grid grid-cols-2 gap-1.5">
+                {BIOME_LIST.map((b) => (
+                  <button
+                    key={b.id}
+                    type="button"
+                    onClick={() => {
+                      setBiomeId(b.id);
+                      onPlayClick?.();
+                    }}
+                    className={`cursor-pointer border px-2.5 py-1.5 text-left text-xs font-bold transition-colors ${
+                      biomeId === b.id
+                        ? 'border-cyan-400 bg-cyan-500/20 text-white'
+                        : 'border-slate-700/80 bg-[#0b1829] text-slate-300 hover:border-slate-500'
+                    }`}
+                  >
+                    {b.nameTh}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1.5 block font-mono text-[11px] text-slate-400">
+                ระดับความฉลาด AI ผู้บัญชาการ
+              </label>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    { id: AiDifficulty.Standard, label: 'มาตรฐาน' },
+                    { id: AiDifficulty.Hard, label: 'ยุทธวิธีสูง' },
+                    { id: AiDifficulty.Brutal, label: 'โหดเหี้ยม' },
+                  ] as const
+                ).map((d) => (
+                  <button
+                    key={d.id}
+                    type="button"
+                    onClick={() => {
+                      setDifficulty(d.id);
+                      onPlayClick?.();
+                    }}
+                    className={`cursor-pointer border py-1.5 font-mono text-xs font-bold ${
+                      difficulty === d.id
+                        ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                        : 'border-slate-700/80 bg-[#0b1829] text-slate-300 hover:border-slate-500'
+                    }`}
+                  >
+                    {d.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between border border-slate-800 bg-[#091423] px-3 py-2 font-mono text-xs">
+              <span className="text-slate-400">รหัสแผนที่ (Seed): #{seed}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setSeed(generateRandomMapSeed());
+                  onPlayClick?.();
+                }}
+                className="cursor-pointer font-bold text-sky-300 hover:text-sky-200"
+              >
+                สุ่มแผนที่ใหม่
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Footer Launch Strip */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-sky-400/25 bg-[#060d18] px-4 py-3 sm:px-6">
+          <div className="flex items-center gap-2 font-mono text-xs text-slate-300">
+            <Shield className="h-4 w-4 text-sky-400" />
+            <span>
+              {allReady
+                ? 'กองกำลังทุกฝ่ายยืนยันความพร้อมครบถ้วน — พร้อมส่งกำลังลงสมรภูมิ'
+                : 'ยังมีกองกำลังที่ยังไม่กดยืนยันความพร้อม'}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="nw-btn cursor-pointer px-4 py-2 font-mono text-xs font-bold text-slate-300"
+            >
+              ยกเลิก
+            </button>
+            <button
+              type="button"
+              disabled={!allReady}
+              onClick={handleLaunch}
+              className="nw-chamfer-sm flex cursor-pointer items-center gap-2 bg-sky-400 px-6 py-2.5 font-display text-sm font-bold tracking-wider text-slate-950 uppercase transition-colors hover:bg-sky-300 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <Play className="h-4 w-4 fill-current" />
+              เริ่มการรบจากห้องนี้
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

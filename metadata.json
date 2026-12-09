@@ -1,0 +1,6 @@
+{
+  "name": "Neon War of the New Earth",
+  "description": "An original dark sci-fi isometric Real-Time Strategy game inspired by classic Tiberian Sun, built with React, TypeScript, and Phaser 3.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
