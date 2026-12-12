@@ -13,6 +13,10 @@ import {
   isNuclearCommandBuilding,
 } from '../data/tacticalSystems';
 import {
+  REFINERY_UPGRADE_TIERS,
+  SUPER_WEAPON_CONFIGS,
+} from '../data/superWeaponData';
+import {
   ArmorClass,
   DAMAGE_MATRIX,
   FACTION_EXCLUSIVE_UNITS,
@@ -23,6 +27,10 @@ import {
   WeaponType,
 } from '../data/unitTemplates';
 import { UnitGeneratorRecord } from '../data/unitGeneratorDb';
+import {
+  computeCappedUnitHonorBonuses,
+  militaryHonorsManager,
+} from '../data/militaryHonors';
 import { getVeterancyRankForKills, VETERANCY_TIERS } from '../data/veterancy';
 import {
   pickNextStormWeather,
@@ -31,12 +39,19 @@ import {
   WeatherModifiers,
   WeatherType,
 } from '../data/weather';
+import type { AiDashboardSummary } from '../ai/NeonAiTypes';
 import { EnemyAiController } from './EnemyAiController';
 import { createProceduralBattlefield, getTileAt } from './mapGenerator';
 import { computeFormationTargets, findNearestWalkableTile, findTilePath } from './pathfinding';
 import {
+  computePowerGridState,
+  FACTION_REACTOR_IDENTITIES,
+  POWER_REACTOR_UPGRADE_TIERS,
+} from './PowerGridSubsystem';
+import {
   ActiveTacticalZone,
   AiDifficulty,
+  AllianceGroupId,
   BattlefieldMap,
   BuildingState,
   CoverLevel,
@@ -56,6 +71,7 @@ import {
   SimulationEvent,
   SimulationSnapshot,
   TacticalAbilityStatus,
+  TacticalSuperWeaponStatus,
   TeamEconomy,
   TeamIndex,
   TeamInfo,
@@ -81,7 +97,8 @@ export function isRepairableVehicleClass(classId: UnitClassId): boolean {
 }
 
 const TRANSITION_WINDOW_SECONDS = 90;
-const SUPERWEAPON_CHARGE_SECONDS = 100;
+const SUPERWEAPON_CHARGE_SECONDS = 360;
+const MIN_SPECIAL_ABILITY_COOLDOWN_SECONDS = 300;
 const SUPERWEAPON_RADIUS = 5.2;
 const SUPERWEAPON_DAMAGE = 460;
 const BUILD_RADIUS_TILES = 12;
@@ -215,6 +232,82 @@ function computeDayNightState(cycleSeconds: number, speedMultiplier: number): Da
   };
 }
 
+export const MATCH_SAVE_STORAGE_KEY = 'neon_warfare_match_save_v1';
+
+export interface MatchSaveData {
+  version: 1;
+  savedAtIso: string;
+  config: MatchConfig;
+  elapsedSeconds: number;
+  dayNightCycleSeconds: number;
+  dayNightSpeedMultiplier: number;
+  environmentLocked: boolean;
+  weatherType: WeatherType;
+  weatherRemainingSeconds: number;
+  weatherTotalDuration: number;
+  weatherIntensity: number;
+  weatherRngState: number;
+  outcome: MatchOutcome;
+  stats: MatchStats;
+  activeFormation: FormationType;
+  commandCounter: number;
+  entityCounter: number;
+  jobCounter: number;
+  gateGroupCounter: number;
+  zoneCounter: number;
+  teamInfos: TeamInfo[];
+  economies: TeamEconomy[];
+  powerStorageByTeam: number[];
+  units: UnitState[];
+  buildings: BuildingState[];
+  productionQueues: ProductionJob[][];
+  completedTechs: TechUpgradeId[][];
+  activeResearch: Array<ResearchJob | null>;
+  rallyPoints: Array<TileCoord | null>;
+  abilityCooldowns: Array<Array<[string, number]>>;
+  activeZones: ActiveTacticalZone[];
+  /** Sparse delta list of [tileIndex, crystalDensity] for modified mineral patches */
+  crystalTileDeltas: Array<[number, number]>;
+  /** RLE-encoded fog grid [value, runLength, ...] for compact localStorage persistence */
+  fogRle: number[];
+}
+
+export function hasSavedMatchInStorage(): boolean {
+  if (typeof window === 'undefined' || !window.localStorage) return false;
+  try {
+    return Boolean(window.localStorage.getItem(MATCH_SAVE_STORAGE_KEY));
+  } catch {
+    return false;
+  }
+}
+
+export interface TeamAggregateBonuses {
+  damagePct: number;
+  fireRatePct: number;
+  rangeBonus: number;
+  splashBonus: number;
+  hpPct: number;
+  armorBonus: number;
+  shieldPct: number;
+  regenPerSec: number;
+  buildingHpPct: number;
+  buildingArmorBonus: number;
+  harvestPct: number;
+  powerOutputPct: number;
+  passiveCreditsPerSec: number;
+  passiveCrystalsPerSec: number;
+  tankProdSpeedPct: number;
+  infantryProdSpeedPct: number;
+  airProdSpeedPct: number;
+  buildSpeedPct: number;
+  moveSpeedPct: number;
+  visionBonus: number;
+  turretDamagePct: number;
+  turretRangeBonus: number;
+  researchSpeedPct: number;
+  superweaponChargePct: number;
+}
+
 /**
  * Pure TypeScript RTS simulation engine.
  * Supports 2..16 teams, 4 global factions, 6 biomes, 64x64..256x256 maps,
@@ -262,6 +355,8 @@ export class GameSimulation {
 
   private hoveredUnitId: string | null = null;
   private hoveredBuildingId: string | null = null;
+  private inspectedEnemyUnitId: string | null = null;
+  private inspectedEnemyBuildingId: string | null = null;
   private hoveredTile: TileCoord | null = null;
   private lastCommand: MoveCommandFeedback | null = null;
   private statusBanner: string | null = null;
@@ -273,6 +368,20 @@ export class GameSimulation {
   private gateGroupCounter = 0;
   private zoneCounter = 0;
   private readonly harvesterSoundCooldowns = new Map<string, number>();
+  private readonly harvesterUnloadLedger = new Map<
+    string,
+    {
+      targetCredits: number;
+      targetCrystals: number;
+      targetAlloy: number;
+      deliveredCredits: number;
+      deliveredCrystals: number;
+      deliveredAlloy: number;
+    }
+  >();
+  private powerStorageByTeam: number[] = [];
+  private readonly teamBonusCache = new Map<TeamIndex, TeamAggregateBonuses>();
+  private readonly separationGrid = new Map<number, UnitState[]>();
 
   private readonly listeners = new Set<SimulationListener>();
   private readonly aiController: EnemyAiController;
@@ -300,6 +409,7 @@ export class GameSimulation {
   }
 
   private emit(event: SimulationEvent): void {
+    this.aiController?.onSimulationEvent(event);
     for (const listener of this.listeners) {
       try {
         listener(event);
@@ -550,6 +660,34 @@ export class GameSimulation {
     return this.productionQueues[team] ?? [];
   }
 
+  getActiveZones(): readonly ActiveTacticalZone[] {
+    return this.activeZones;
+  }
+
+  getCompletedTechs(team: TeamIndex = PLAYER_TEAM): ReadonlySet<TechUpgradeId> {
+    return this.completedTechs[team] ?? new Set<TechUpgradeId>();
+  }
+
+  getActiveResearch(team: TeamIndex = PLAYER_TEAM): ResearchJob | null {
+    return this.activeResearch[team] ?? null;
+  }
+
+  getAiDashboardSummary(): AiDashboardSummary {
+    return this.aiController.getDashboardSummary();
+  }
+
+  getAiController(): EnemyAiController {
+    return this.aiController;
+  }
+
+  setAiDifficulty(difficulty: AiDifficulty): void {
+    this.config.difficulty = difficulty;
+  }
+
+  resetAiLearningMemory(): void {
+    this.aiController.getLearningManager().resetMemory();
+  }
+
   getFogGrid(): Uint8Array {
     return this.fogGrid;
   }
@@ -636,6 +774,11 @@ export class GameSimulation {
     this.abilityCooldowns = [];
     this.activeZones = [];
     this.harvesterSoundCooldowns.clear();
+    this.harvesterUnloadLedger.clear();
+    this.teamBonusCache.clear();
+    this.powerStorageByTeam = [];
+    this.inspectedEnemyUnitId = null;
+    this.inspectedEnemyBuildingId = null;
 
     this.fogGrid.fill(FogVisibility.Unexplored);
     this.fogVersion++;
@@ -681,9 +824,20 @@ export class GameSimulation {
     ];
 
     for (let t = 0; t < teamCount; t++) {
-      const palette = orderedPalette[t % orderedPalette.length];
+      const explicitColorIdx = this.config.teamColorIndices?.[t];
+      const palette =
+        explicitColorIdx !== undefined
+          ? TEAM_PALETTE[
+              ((Math.floor(explicitColorIdx) % TEAM_PALETTE.length) + TEAM_PALETTE.length) %
+                TEAM_PALETTE.length
+            ]
+          : orderedPalette[t % orderedPalette.length];
+
+      const explicitFaction = this.config.teamFactions?.[t];
       let factionId: FactionId;
-      if (t === PLAYER_TEAM) {
+      if (explicitFaction && FACTIONS[explicitFaction]) {
+        factionId = explicitFaction;
+      } else if (t === PLAYER_TEAM) {
         factionId = this.config.playerFactionId;
       } else if (this.config.aiFactionMode === 'random') {
         factionId = allFactions[(t + this.config.seed) % allFactions.length];
@@ -694,28 +848,36 @@ export class GameSimulation {
         factionId = this.config.aiFactionMode;
       }
 
+      const rawAlliance = this.config.teamAlliances?.[t];
+      const allianceGroup: AllianceGroupId | undefined =
+        rawAlliance !== undefined && rawAlliance >= 1 && rawAlliance <= 5
+          ? (Math.floor(rawAlliance) as AllianceGroupId)
+          : undefined;
+      const sideSuffix = allianceGroup ? ` [ฝั่ง ${allianceGroup}]` : '';
+
       this.teamInfos.push({
         teamIndex: t,
         nameTh:
           t === PLAYER_TEAM
-            ? `ทีม 1 · ${FACTIONS[factionId].name} (คุณ)`
-            : `ทีม ${t + 1} · ${FACTIONS[factionId].shortCode}`,
+            ? `ทีม 1 · ${FACTIONS[factionId].name} (คุณ)${sideSuffix}`
+            : `ทีม ${t + 1} · ${FACTIONS[factionId].shortCode}${sideSuffix}`,
         factionId,
         colorHex: palette.hex,
         colorNum: palette.num,
         isPlayer: t === PLAYER_TEAM,
+        allianceGroup,
         alive: true,
         unitCount: 0,
         buildingCount: 0,
       });
 
       this.economies.push({
-        credits: t === PLAYER_TEAM ? 2600 : 2000,
-        crystals: t === PLAYER_TEAM ? 120 : 85,
-        alloy: t === PLAYER_TEAM ? 120 : 80,
-        bioMass: t === PLAYER_TEAM ? 120 : 80,
-        dataCores: t === PLAYER_TEAM ? 180 : 110,
-        quantumCores: t === PLAYER_TEAM ? 24 : 16,
+        credits: t === PLAYER_TEAM ? 1200 : 1100,
+        crystals: t === PLAYER_TEAM ? 20 : 15,
+        alloy: t === PLAYER_TEAM ? 25 : 20,
+        bioMass: t === PLAYER_TEAM ? 25 : 20,
+        dataCores: t === PLAYER_TEAM ? 45 : 35,
+        quantumCores: t === PLAYER_TEAM ? 4 : 3,
         energyProduced: 0,
         energyConsumed: 0,
         lowPower: false,
@@ -897,6 +1059,7 @@ export class GameSimulation {
     };
     this.buildings.push(building);
     this.occupyBuildingTiles(building, true);
+    this.teamBonusCache.delete(team);
     return building;
   }
 
@@ -918,33 +1081,19 @@ export class GameSimulation {
     }
   }
 
-  getTeamAggregateBonuses(team: TeamIndex): {
-    damagePct: number;
-    fireRatePct: number;
-    rangeBonus: number;
-    splashBonus: number;
-    hpPct: number;
-    armorBonus: number;
-    shieldPct: number;
-    regenPerSec: number;
-    buildingHpPct: number;
-    buildingArmorBonus: number;
-    harvestPct: number;
-    powerOutputPct: number;
-    passiveCreditsPerSec: number;
-    passiveCrystalsPerSec: number;
-    tankProdSpeedPct: number;
-    infantryProdSpeedPct: number;
-    airProdSpeedPct: number;
-    buildSpeedPct: number;
-    moveSpeedPct: number;
-    visionBonus: number;
-    turretDamagePct: number;
-    turretRangeBonus: number;
-    researchSpeedPct: number;
-    superweaponChargePct: number;
-  } {
-    const acc = {
+  private invalidateTeamBonusCache(team?: TeamIndex): void {
+    if (team === undefined) {
+      this.teamBonusCache.clear();
+    } else {
+      this.teamBonusCache.delete(team);
+    }
+  }
+
+  getTeamAggregateBonuses(team: TeamIndex): TeamAggregateBonuses {
+    const cached = this.teamBonusCache.get(team);
+    if (cached) return cached;
+
+    const acc: TeamAggregateBonuses = {
       damagePct: 0,
       fireRatePct: 0,
       rangeBonus: 0,
@@ -971,7 +1120,7 @@ export class GameSimulation {
       superweaponChargePct: 0,
     };
 
-    const addPayload = (p?: Partial<typeof acc>) => {
+    const addPayload = (p?: Partial<TeamAggregateBonuses>) => {
       if (!p) return;
       if (p.damagePct) acc.damagePct += p.damagePct;
       if (p.fireRatePct) acc.fireRatePct += p.fireRatePct;
@@ -1012,6 +1161,7 @@ export class GameSimulation {
       }
     }
 
+    this.teamBonusCache.set(team, acc);
     return acc;
   }
 
@@ -1961,16 +2111,18 @@ export class GameSimulation {
     }
 
     const tpl = BUILDING_TEMPLATES[building.typeId];
+    // Strict 4-Resource Rule: Buildings cost Credits ONLY, so selling refunds 50% Credits ONLY (prevents free crystal exploit)
     const refundCredits = Math.round(tpl.creditCost * 0.5);
-    const refundCrystals = Math.round(tpl.crystalCost * 0.5);
     this.economies[PLAYER_TEAM].credits += refundCredits;
-    this.economies[PLAYER_TEAM].crystals += refundCrystals;
 
     if (building.isGate && building.gateGroupId) {
       this.dissolveGateGroupIfBroken(building.gateGroupId, building.id);
     }
     this.occupyBuildingTiles(building, false);
     this.buildings.splice(idx, 1);
+    if (this.hoveredBuildingId === building.id) this.hoveredBuildingId = null;
+    if (this.inspectedEnemyBuildingId === building.id) this.inspectedEnemyBuildingId = null;
+    this.invalidateTeamBonusCache(PLAYER_TEAM);
     this.recomputeEnergyForTeam(PLAYER_TEAM);
     this.recomputeFogOfWar();
     this.setStatusBanner(`รื้อถอน ${tpl.name} คืนเครดิต +${refundCredits}`, 2.6);
@@ -2348,15 +2500,15 @@ export class GameSimulation {
     for (const u of [...this.units]) {
       const d = Math.hypot(u.col - target.col, u.row - target.row);
       if (d <= blastRadius) {
-        // Titan Federation Quantum Cascade restores friendly shields instead of harming allies
-        if (factionId === FactionId.CrystalSyndicate && u.team === team) {
+        // Titan Federation Quantum Cascade restores allied shields instead of harming allies
+        if (factionId === FactionId.CrystalSyndicate && this.areTeamsAllied(u.team, team)) {
           if (u.maxShield > 0) u.shield = u.maxShield;
           u.hp = Math.min(u.maxHp, u.hp + u.maxHp * 0.25);
           continue;
         }
         const falloff = 1 - (d / blastRadius) * 0.42;
         this.applyDamageToUnit(u, baseDamage * falloff, WeaponType.Ion, null);
-        if (spec.empDurationSec > 0 && u.hp > 0 && u.team !== team) {
+        if (spec.empDurationSec > 0 && u.hp > 0 && this.areTeamsHostile(u.team, team)) {
           u.empDebuffRemaining = Math.max(u.empDebuffRemaining, spec.empDurationSec);
           u.shield = 0;
         }
@@ -2364,7 +2516,7 @@ export class GameSimulation {
     }
 
     for (const b of [...this.buildings]) {
-      if (factionId === FactionId.CrystalSyndicate && b.team === team) continue;
+      if (factionId === FactionId.CrystalSyndicate && this.areTeamsAllied(b.team, team)) continue;
       const bc = b.col + b.widthTiles * 0.5;
       const br = b.row + b.heightTiles * 0.5;
       const d = Math.hypot(bc - target.col, br - target.row);
@@ -2460,7 +2612,10 @@ export class GameSimulation {
         ? this.getBuildingMaxUpgradeLevel(spec.requiredBuilding, team)
         : 1;
       const tier = MAP_CONTROL_UPGRADE_TIERS[upgradeLevel - 1] ?? MAP_CONTROL_UPGRADE_TIERS[0];
-      const cooldownTotal = Math.max(4, spec.cooldownSeconds * (1 - tier.cooldownReductionPct));
+      const cooldownTotal = Math.max(
+        MIN_SPECIAL_ABILITY_COOLDOWN_SECONDS,
+        spec.cooldownSeconds * (1 - tier.cooldownReductionPct),
+      );
       const cooldownRemaining = cdMap?.get(spec.id) ?? 0;
       const canAfford =
         econ.quantumCores >= spec.quantumCoreCost &&
@@ -2501,7 +2656,12 @@ export class GameSimulation {
     const remaining = cdMap?.get(spec.id) ?? 0;
     if (remaining > 0.05) {
       if (team === PLAYER_TEAM) {
-        this.setStatusBanner(`สกิล ${spec.shortNameTh} ยังคูลดาวน์ (${Math.ceil(remaining)} วิ)`, 2.2);
+        const secs = Math.ceil(remaining);
+        const cdLabel =
+          secs >= 60
+            ? `${Math.floor(secs / 60)} นาที ${secs % 60} วิ`
+            : `${secs} วิ`;
+        this.setStatusBanner(`สกิล ${spec.shortNameTh} ยังคูลดาวน์ (${cdLabel})`, 2.2);
       }
       return false;
     }
@@ -2522,7 +2682,10 @@ export class GameSimulation {
       : 1;
     const tier = MAP_CONTROL_UPGRADE_TIERS[upgradeLevel - 1] ?? MAP_CONTROL_UPGRADE_TIERS[0];
     const effectiveRadius = spec.radius + (spec.kind === 'map_control' ? tier.abilityRadiusBonus : 0);
-    const effectiveCooldown = Math.max(4, spec.cooldownSeconds * (1 - tier.cooldownReductionPct));
+    const effectiveCooldown = Math.max(
+      MIN_SPECIAL_ABILITY_COOLDOWN_SECONDS,
+      spec.cooldownSeconds * (1 - tier.cooldownReductionPct),
+    );
 
     econ.quantumCores -= spec.quantumCoreCost;
     econ.crystals -= spec.nuclearCrystalCost;
@@ -2536,14 +2699,14 @@ export class GameSimulation {
     switch (spec.effectId) {
       case 'airstrike': {
         for (const u of [...this.units]) {
-          if (u.team === team) continue;
+          if (this.areTeamsAllied(u.team, team)) continue;
           const d = Math.hypot(u.col - clampedTarget.col, u.row - clampedTarget.row);
           if (d <= effectiveRadius) {
             this.applyDamageToUnit(u, 420 * (1 - (d / effectiveRadius) * 0.35), WeaponType.Laser, null);
           }
         }
         for (const b of [...this.buildings]) {
-          if (b.team === team) continue;
+          if (this.areTeamsAllied(b.team, team)) continue;
           const d = Math.hypot(
             b.col + b.widthTiles * 0.5 - clampedTarget.col,
             b.row + b.heightTiles * 0.5 - clampedTarget.row,
@@ -2557,14 +2720,14 @@ export class GameSimulation {
       }
       case 'siege_barrage': {
         for (const u of [...this.units]) {
-          if (u.team === team) continue;
+          if (this.areTeamsAllied(u.team, team)) continue;
           const d = Math.hypot(u.col - clampedTarget.col, u.row - clampedTarget.row);
           if (d <= effectiveRadius) {
             this.applyDamageToUnit(u, 520 * (1 - (d / effectiveRadius) * 0.38), WeaponType.Explosive, null);
           }
         }
         for (const b of [...this.buildings]) {
-          if (b.team === team) continue;
+          if (this.areTeamsAllied(b.team, team)) continue;
           const d = Math.hypot(
             b.col + b.widthTiles * 0.5 - clampedTarget.col,
             b.row + b.heightTiles * 0.5 - clampedTarget.row,
@@ -2578,14 +2741,14 @@ export class GameSimulation {
       }
       case 'energy_cannon': {
         for (const u of [...this.units]) {
-          if (u.team === team) continue;
+          if (this.areTeamsAllied(u.team, team)) continue;
           const d = Math.hypot(u.col - clampedTarget.col, u.row - clampedTarget.row);
           if (d <= effectiveRadius) {
             this.applyDamageToUnit(u, 580 * (1 - (d / effectiveRadius) * 0.32), WeaponType.Ion, null);
           }
         }
         for (const b of [...this.buildings]) {
-          if (b.team === team) continue;
+          if (this.areTeamsAllied(b.team, team)) continue;
           const d = Math.hypot(
             b.col + b.widthTiles * 0.5 - clampedTarget.col,
             b.row + b.heightTiles * 0.5 - clampedTarget.row,
@@ -2599,7 +2762,7 @@ export class GameSimulation {
       }
       case 'emp_shockwave': {
         for (const u of [...this.units]) {
-          if (u.team === team) continue;
+          if (this.areTeamsAllied(u.team, team)) continue;
           const d = Math.hypot(u.col - clampedTarget.col, u.row - clampedTarget.row);
           if (d <= effectiveRadius) {
             u.empDebuffRemaining = Math.max(u.empDebuffRemaining, spec.durationSeconds);
@@ -2623,7 +2786,7 @@ export class GameSimulation {
       case 'base_shield':
       case 'sanctuary_forcefield': {
         for (const u of this.units) {
-          if (u.team !== team) continue;
+          if (!this.areTeamsAllied(u.team, team)) continue;
           const d = Math.hypot(u.col - clampedTarget.col, u.row - clampedTarget.row);
           if (d <= effectiveRadius && u.maxShield > 0) {
             u.shield = Math.min(u.maxShield, u.shield + u.maxShield * 0.5);
@@ -2670,7 +2833,7 @@ export class GameSimulation {
       }
       case 'phantom_strike': {
         for (const u of [...this.units]) {
-          if (u.team === team) continue;
+          if (this.areTeamsAllied(u.team, team)) continue;
           const d = Math.hypot(u.col - clampedTarget.col, u.row - clampedTarget.row);
           if (d <= effectiveRadius) {
             this.applyDamageToUnit(u, 320 * (1 - (d / effectiveRadius) * 0.35), WeaponType.Ion, null);
@@ -2837,6 +3000,402 @@ export class GameSimulation {
     return true;
   }
 
+  /** Upgrade a completed Advanced Mineral Refinery (CrystalRefinery) Lv.1 -> Lv.2 -> Lv.3 */
+  upgradeRefineryBuilding(buildingId: string, team: TeamIndex = PLAYER_TEAM): boolean {
+    const b = this.buildings.find(
+      (bld) =>
+        bld.id === buildingId &&
+        bld.team === team &&
+        bld.isComplete &&
+        bld.typeId === BuildingTypeId.CrystalRefinery,
+    );
+    if (!b) return false;
+
+    const currentLevel = b.upgradeLevel ?? 1;
+    if (currentLevel >= 3) {
+      if (team === PLAYER_TEAM) {
+        this.setStatusBanner('โรงกลั่นแร่นี้อัปเกรดถึงระดับสูงสุด (Lv.3 Mega Refinery) แล้ว', 2.4);
+      }
+      return false;
+    }
+
+    const nextLevel = (currentLevel + 1) as 2 | 3;
+    const tier = REFINERY_UPGRADE_TIERS[nextLevel - 1];
+    const econ = this.getEconomy(team);
+    if (econ.credits < tier.creditCost) {
+      if (team === PLAYER_TEAM) {
+        this.setStatusBanner(
+          `เครดิตไม่เพียงพอสำหรับอัปเกรด ${tier.nameTh} (ต้องการ ${tier.creditCost} เครดิต)`,
+          2.6,
+        );
+      }
+      return false;
+    }
+
+    econ.credits -= tier.creditCost;
+    b.upgradeLevel = nextLevel;
+    b.maxHp += tier.hpBonus;
+    b.hp = Math.min(b.maxHp, b.hp + tier.hpBonus);
+
+    if (team === PLAYER_TEAM) {
+      this.setStatusBanner(
+        `อัปเกรดโรงกลั่นแร่เป็น Lv.${nextLevel} (${tier.nameTh}) สำเร็จ! รายได้เก็บแร่ x${tier.harvestYieldMultiplier.toFixed(2)}`,
+        3.4,
+      );
+    }
+
+    this.emit({
+      type: 'building_upgraded',
+      buildingId: b.id,
+      typeId: b.typeId,
+      level: nextLevel,
+      team,
+      col: b.col + b.widthTiles * 0.5,
+      row: b.row + b.heightTiles * 0.5,
+    });
+    return true;
+  }
+
+  /** Upgrade a completed Faction Nuclear Power Plant (PowerReactor) Tier I -> Tier II -> Tier III */
+  upgradePowerReactorBuilding(buildingId: string, team: TeamIndex = PLAYER_TEAM): boolean {
+    const b = this.buildings.find(
+      (bld) =>
+        bld.id === buildingId &&
+        bld.team === team &&
+        bld.isComplete &&
+        bld.typeId === BuildingTypeId.PowerReactor,
+    );
+    if (!b) return false;
+
+    const currentLevel = b.upgradeLevel ?? 1;
+    if (currentLevel >= 3) {
+      if (team === PLAYER_TEAM) {
+        this.setStatusBanner('โรงไฟฟ้านิวเคลียร์นี้อัปเกรดถึงระดับสูงสุด (Tier III) แล้ว', 2.4);
+      }
+      return false;
+    }
+
+    const nextLevel = (currentLevel + 1) as 2 | 3;
+    const tier = POWER_REACTOR_UPGRADE_TIERS[nextLevel - 1];
+    const econ = this.getEconomy(team);
+    if (econ.credits < tier.creditCost || econ.crystals < tier.crystalCost) {
+      if (team === PLAYER_TEAM) {
+        this.setStatusBanner(
+          `ทรัพยากรไม่เพียงพอสำหรับอัปเกรด ${tier.nameTh} (ต้องการ ${tier.creditCost} เครดิต / ${tier.crystalCost} แร่)`,
+          2.8,
+        );
+      }
+      return false;
+    }
+
+    econ.credits -= tier.creditCost;
+    econ.crystals -= tier.crystalCost;
+    b.upgradeLevel = nextLevel;
+
+    const factionSpec = FACTION_REACTOR_IDENTITIES[b.factionId];
+    const extraHp = tier.hpBonus + (factionSpec?.buildingHpBonusPerTier ?? 0);
+    b.maxHp += extraHp;
+    b.hp = Math.min(b.maxHp, b.hp + extraHp);
+
+    // IronLegion Omega Fusion Core reinforces all friendly structures when upgraded
+    if (factionSpec && factionSpec.buildingHpBonusPerTier > 0) {
+      for (const allyB of this.buildings) {
+        if (allyB.team === team && allyB.id !== b.id && allyB.isComplete) {
+          allyB.maxHp += Math.round(factionSpec.buildingHpBonusPerTier * 0.4);
+          allyB.hp = Math.min(allyB.maxHp, allyB.hp + Math.round(factionSpec.buildingHpBonusPerTier * 0.4));
+        }
+      }
+    }
+
+    this.recomputeEnergyForTeam(team);
+
+    if (team === PLAYER_TEAM) {
+      this.setStatusBanner(
+        `อัปเกรด ${factionSpec.nameTh} เป็น Tier ${nextLevel} สำเร็จ! (+${tier.bonusPowerMw} MW · สำรอง +${tier.bonusStorage})`,
+        3.6,
+      );
+    }
+
+    this.emit({
+      type: 'building_upgraded',
+      buildingId: b.id,
+      typeId: b.typeId,
+      level: nextLevel,
+      team,
+      col: b.col + b.widthTiles * 0.5,
+      row: b.row + b.heightTiles * 0.5,
+    });
+    return true;
+  }
+
+  /** Activate NUCLEUS Overload tactical super weapon: boosts allied weapon damage +35% & rapid shield regen */
+  activateNucleusOverload(team: TeamIndex = PLAYER_TEAM): boolean {
+    const cfg = SUPER_WEAPON_CONFIGS.nucleus;
+    const cdKey = 'sw_nucleus';
+    const cdMap = this.abilityCooldowns[team];
+    const cd = cdMap?.get(cdKey) ?? 0;
+    if (cd > 0.05) {
+      if (team === PLAYER_TEAM) {
+        this.setStatusBanner(`NUCLEUS กำลังคูลดาวน์ (${Math.ceil(cd)} วินาที)`, 2.2);
+      }
+      return false;
+    }
+
+    const econ = this.getEconomy(team);
+    const hasCore = this.buildings.some(
+      (b) => b.team === team && b.isComplete && b.typeId === BuildingTypeId.CommandCore,
+    );
+    if (!hasCore) return false;
+    if (econ.lowPower) {
+      if (team === PLAYER_TEAM) {
+        this.setStatusBanner('พลังงานไฟฟ้าไม่เพียงพอสำหรับเปิดใช้งาน NUCLEUS Overload!', 2.8);
+      }
+      return false;
+    }
+    if (econ.credits < cfg.creditCost || econ.quantumCores < cfg.quantumCoreCost) {
+      if (team === PLAYER_TEAM) {
+        this.setStatusBanner(
+          `ทรัพยากรไม่พอสำหรับ NUCLEUS (ต้องการ ${cfg.creditCost} CR + ${cfg.quantumCoreCost} QC)`,
+          2.8,
+        );
+      }
+      return false;
+    }
+
+    econ.credits -= cfg.creditCost;
+    econ.quantumCores -= cfg.quantumCoreCost;
+    cdMap.set(cdKey, cfg.cooldownSeconds);
+
+    const anchor =
+      this.buildings.find((b) => b.team === team && b.typeId === BuildingTypeId.CommandCore) ??
+      this.buildings.find((b) => b.team === team);
+    const col = anchor ? anchor.col + anchor.widthTiles * 0.5 : this.map.cols * 0.5;
+    const row = anchor ? anchor.row + anchor.heightTiles * 0.5 : this.map.rows * 0.5;
+
+    this.activeZones.push({
+      id: `zone_nuc_${Math.round(this.elapsedSeconds * 100)}_${this.activeZones.length}`,
+      team,
+      kind: 'nucleus_overload',
+      col,
+      row,
+      radius: cfg.radiusTiles,
+      remainingSeconds: cfg.durationSeconds,
+      totalDuration: cfg.durationSeconds,
+      colorNum: 0x22d3ee,
+    });
+
+    // Immediate shield surge on all friendly units
+    for (const u of this.units) {
+      if (u.team === team && u.maxShield > 0) {
+        u.shield = Math.min(u.maxShield, u.shield + u.maxShield * 0.45);
+      }
+    }
+
+    this.emit({
+      type: 'tactical_ability_cast',
+      abilityId: 'sw_nucleus',
+      effectId: 'nucleus_overload',
+      team,
+      col,
+      row,
+      radius: cfg.radiusTiles,
+      duration: cfg.durationSeconds,
+      color: 0x22d3ee,
+    });
+
+    if (team === PLAYER_TEAM) {
+      this.setStatusBanner(
+        `เปิดใช้งาน NUCLEUS OVERLOAD! พลังโจมตีกองทัพ +35% และฟื้นฟูโล่พลังงาน ${cfg.durationSeconds} วินาที`,
+        3.6,
+      );
+    }
+    return true;
+  }
+
+  /** Activate Tactical RADAR scan at target coordinates: temporary Fog of War & stealth reveal */
+  activateTacticalRadar(target: TileCoord, team: TeamIndex = PLAYER_TEAM): boolean {
+    const cfg = SUPER_WEAPON_CONFIGS.radar;
+    const cdKey = 'sw_radar';
+    const cdMap = this.abilityCooldowns[team];
+    const cd = cdMap?.get(cdKey) ?? 0;
+    if (cd > 0.05) {
+      if (team === PLAYER_TEAM) {
+        this.setStatusBanner(`RADAR กำลังคูลดาวน์ (${Math.ceil(cd)} วินาที)`, 2.2);
+      }
+      return false;
+    }
+
+    const econ = this.getEconomy(team);
+    if (econ.lowPower) {
+      if (team === PLAYER_TEAM) {
+        this.setStatusBanner('พลังงานไฟฟ้าไม่เพียงพอสำหรับส่งสัญญาณ RADAR!', 2.6);
+      }
+      return false;
+    }
+    if (econ.credits < cfg.creditCost) {
+      if (team === PLAYER_TEAM) {
+        this.setStatusBanner(`เครดิตไม่พอสำหรับ RADAR (ต้องการ ${cfg.creditCost} เครดิต)`, 2.6);
+      }
+      return false;
+    }
+
+    const col = Math.max(0, Math.min(this.map.cols - 1, Math.round(target.col)));
+    const row = Math.max(0, Math.min(this.map.rows - 1, Math.round(target.row)));
+
+    econ.credits -= cfg.creditCost;
+    cdMap.set(cdKey, cfg.cooldownSeconds);
+
+    this.activeZones.push({
+      id: `zone_rad_${Math.round(this.elapsedSeconds * 100)}_${this.activeZones.length}`,
+      team,
+      kind: 'radar_reveal',
+      col,
+      row,
+      radius: cfg.radiusTiles,
+      remainingSeconds: cfg.durationSeconds,
+      totalDuration: cfg.durationSeconds,
+      colorNum: 0x34d399,
+    });
+
+    if (team === PLAYER_TEAM) {
+      this.recomputeFogOfWar();
+      this.setStatusBanner(
+        `ส่งคลื่นเรดาร์สแกนพิกัด (${col}, ${row}) เปิดหมอกสงครามชั่วคราว ${cfg.durationSeconds} วินาที`,
+        3.2,
+      );
+    }
+
+    this.emit({
+      type: 'tactical_ability_cast',
+      abilityId: 'sw_radar',
+      effectId: 'radar_reveal',
+      team,
+      col,
+      row,
+      radius: cfg.radiusTiles,
+      duration: cfg.durationSeconds,
+      color: 0x34d399,
+    });
+    return true;
+  }
+
+  private getNucleusOverloadRemaining(team: TeamIndex): number {
+    let maxRem = 0;
+    for (const z of this.activeZones) {
+      if (z.team === team && z.kind === 'nucleus_overload' && z.remainingSeconds > maxRem) {
+        maxRem = z.remainingSeconds;
+      }
+    }
+    return maxRem;
+  }
+
+  getTacticalSuperWeaponStatuses(
+    team: TeamIndex = PLAYER_TEAM,
+  ): Record<'nuclear' | 'nucleus' | 'radar', TacticalSuperWeaponStatus> {
+    const econ = this.getEconomy(team);
+    const cdMap = this.abilityCooldowns[team];
+    const factionId = this.teamInfos[team]?.factionId ?? FactionId.NovaAlliance;
+    const nukeSpec = FACTION_NUCLEAR_WEAPONS[factionId];
+    const nukeBuilt = this.hasNuclearBuilding(team);
+    const nukeReady = this.isSuperweaponReady(team);
+    const nukeCharge = this.getSuperweaponCharge(team);
+    const nukeAfford = this.canAffordNuclearWeapon(team);
+    const nukeTotal = nukeSpec?.chargeSeconds ?? SUPERWEAPON_CHARGE_SECONDS;
+
+    let nuclearState: TacticalSuperWeaponStatus['state'] = 'ready';
+    let nuclearReason: string | undefined;
+    if (!nukeBuilt) {
+      nuclearState = 'disabled';
+      nuclearReason = `ต้องสร้าง ${BUILDING_TEMPLATES[nukeSpec.buildingTypeId].shortName}`;
+    } else if (!nukeReady) {
+      nuclearState = 'cooldown';
+      nuclearReason = `กำลังชาร์จ ${Math.round(nukeCharge * 100)}%`;
+    } else if (econ.lowPower || !nukeAfford) {
+      nuclearState = 'insufficient_energy';
+      nuclearReason = econ.lowPower
+        ? 'พลังงานไฟฟ้าไม่พอ'
+        : `ต้องการ ${nukeSpec.quantumCoreCost} QC + ${nukeSpec.nuclearCrystalCost} Crystal`;
+    }
+
+    const nucCfg = SUPER_WEAPON_CONFIGS.nucleus;
+    const nucCd = cdMap?.get('sw_nucleus') ?? 0;
+    const hasCmd = this.buildings.some(
+      (b) => b.team === team && b.isComplete && b.typeId === BuildingTypeId.CommandCore,
+    );
+    let nucleusState: TacticalSuperWeaponStatus['state'] = 'ready';
+    let nucleusReason: string | undefined;
+    if (!hasCmd) {
+      nucleusState = 'disabled';
+      nucleusReason = 'ต้องมีศูนย์บัญชาการ';
+    } else if (nucCd > 0.05) {
+      nucleusState = 'cooldown';
+      nucleusReason = `คูลดาวน์ ${Math.ceil(nucCd)}s`;
+    } else if (econ.lowPower || econ.credits < nucCfg.creditCost || econ.quantumCores < nucCfg.quantumCoreCost) {
+      nucleusState = 'insufficient_energy';
+      nucleusReason = econ.lowPower
+        ? 'พลังงานไฟฟ้าไม่พอ'
+        : `ต้องการ ${nucCfg.creditCost} CR + ${nucCfg.quantumCoreCost} QC`;
+    }
+
+    const radCfg = SUPER_WEAPON_CONFIGS.radar;
+    const radCd = cdMap?.get('sw_radar') ?? 0;
+    let radarState: TacticalSuperWeaponStatus['state'] = 'ready';
+    let radarReason: string | undefined;
+    if (!hasCmd) {
+      radarState = 'disabled';
+      radarReason = 'ต้องมีศูนย์บัญชาการ';
+    } else if (radCd > 0.05) {
+      radarState = 'cooldown';
+      radarReason = `คูลดาวน์ ${Math.ceil(radCd)}s`;
+    } else if (econ.lowPower || econ.credits < radCfg.creditCost) {
+      radarState = 'insufficient_energy';
+      radarReason = econ.lowPower ? 'พลังงานไฟฟ้าไม่พอ' : `ต้องการ ${radCfg.creditCost} CR`;
+    }
+
+    let radarActiveRem = 0;
+    for (const z of this.activeZones) {
+      if (z.team === team && z.kind === 'radar_reveal' && z.remainingSeconds > radarActiveRem) {
+        radarActiveRem = z.remainingSeconds;
+      }
+    }
+
+    return {
+      nuclear: {
+        id: 'nuclear',
+        state: nuclearState,
+        cooldownRemaining: nukeBuilt && !nukeReady ? Math.max(0, (1 - nukeCharge) * nukeTotal) : 0,
+        cooldownTotal: nukeTotal,
+        chargePct: nukeCharge,
+        creditCost: 0,
+        quantumCoreCost: nukeSpec?.quantumCoreCost ?? 60,
+        activeRemaining: 0,
+        reasonTh: nuclearReason,
+      },
+      nucleus: {
+        id: 'nucleus',
+        state: nucleusState,
+        cooldownRemaining: nucCd,
+        cooldownTotal: nucCfg.cooldownSeconds,
+        chargePct: nucCd > 0 ? Math.max(0, 1 - nucCd / nucCfg.cooldownSeconds) : 1,
+        creditCost: nucCfg.creditCost,
+        quantumCoreCost: nucCfg.quantumCoreCost,
+        activeRemaining: this.getNucleusOverloadRemaining(team),
+        reasonTh: nucleusReason,
+      },
+      radar: {
+        id: 'radar',
+        state: radarState,
+        cooldownRemaining: radCd,
+        cooldownTotal: radCfg.cooldownSeconds,
+        chargePct: radCd > 0 ? Math.max(0, 1 - radCd / radCfg.cooldownSeconds) : 1,
+        creditCost: radCfg.creditCost,
+        quantumCoreCost: radCfg.quantumCoreCost,
+        activeRemaining: radarActiveRem,
+        reasonTh: radarReason,
+      },
+    };
+  }
+
   private updateTacticalSystems(dt: number): void {
     // Tick ability cooldowns
     for (const cdMap of this.abilityCooldowns) {
@@ -2870,6 +3429,15 @@ export class GameSimulation {
           if (u.team === z.team) continue;
           if (Math.hypot(u.col - z.col, u.row - z.row) <= z.radius) {
             u.empDebuffRemaining = Math.max(u.empDebuffRemaining, 0.75);
+          }
+        }
+      } else if (z.kind === 'nucleus_overload') {
+        for (const u of this.units) {
+          if (u.team !== z.team) continue;
+          if (u.maxShield > 0) {
+            u.shield = Math.min(u.maxShield, u.shield + 18 * dt);
+          } else {
+            u.hp = Math.min(u.maxHp, u.hp + 6 * dt);
           }
         }
       }
@@ -2906,6 +3474,8 @@ export class GameSimulation {
 
   selectUnits(unitIds: string[], additive = false): void {
     const idSet = new Set(unitIds);
+    this.inspectedEnemyUnitId = null;
+    this.inspectedEnemyBuildingId = null;
     if (!additive) {
       for (const b of this.buildings) b.selected = false;
     }
@@ -2924,6 +3494,8 @@ export class GameSimulation {
   }
 
   selectBuilding(buildingId: string | null): void {
+    this.inspectedEnemyUnitId = null;
+    this.inspectedEnemyBuildingId = null;
     for (const u of this.units) u.selected = false;
     for (const b of this.buildings) {
       b.selected = b.id === buildingId && b.team === PLAYER_TEAM;
@@ -2935,7 +3507,57 @@ export class GameSimulation {
     });
   }
 
+  inspectEnemyUnit(unitId: string | null): boolean {
+    if (!unitId) {
+      this.inspectedEnemyUnitId = null;
+      this.emit({
+        type: 'selection_changed',
+        selectedIds: this.getSelectedUnitIds(),
+        selectedBuildingId: this.getSelectedBuildingId(),
+      });
+      return true;
+    }
+    const target = this.units.find((u) => u.id === unitId && u.team !== PLAYER_TEAM);
+    if (!target) return false;
+    for (const u of this.units) u.selected = false;
+    for (const b of this.buildings) b.selected = false;
+    this.inspectedEnemyBuildingId = null;
+    this.inspectedEnemyUnitId = target.id;
+    this.emit({ type: 'selection_changed', selectedIds: [], selectedBuildingId: null });
+    return true;
+  }
+
+  inspectEnemyBuilding(buildingId: string | null): boolean {
+    if (!buildingId) {
+      this.inspectedEnemyBuildingId = null;
+      this.emit({
+        type: 'selection_changed',
+        selectedIds: this.getSelectedUnitIds(),
+        selectedBuildingId: this.getSelectedBuildingId(),
+      });
+      return true;
+    }
+    const target = this.buildings.find((b) => b.id === buildingId && b.team !== PLAYER_TEAM);
+    if (!target) return false;
+    for (const u of this.units) u.selected = false;
+    for (const b of this.buildings) b.selected = false;
+    this.inspectedEnemyUnitId = null;
+    this.inspectedEnemyBuildingId = target.id;
+    this.emit({ type: 'selection_changed', selectedIds: [], selectedBuildingId: null });
+    return true;
+  }
+
+  getInspectedEnemyUnitId(): string | null {
+    return this.inspectedEnemyUnitId;
+  }
+
+  getInspectedEnemyBuildingId(): string | null {
+    return this.inspectedEnemyBuildingId;
+  }
+
   clearSelection(): void {
+    this.inspectedEnemyUnitId = null;
+    this.inspectedEnemyBuildingId = null;
     for (const u of this.units) u.selected = false;
     for (const b of this.buildings) b.selected = false;
     this.emit({ type: 'selection_changed', selectedIds: [], selectedBuildingId: null });
@@ -3363,16 +3985,47 @@ export class GameSimulation {
   }
 
   private updateBuildings(dt: number): void {
-    // Passive team credit/crystal income from completed techs & special research structures
+    // Passive team credit/crystal income & dynamic Power Grid capacitor update
     for (let t = 0; t < this.economies.length; t++) {
       const teamEcon = this.economies[t];
-      if (!teamEcon || teamEcon.lowPower) continue;
-      const bns = this.getTeamAggregateBonuses(t);
-      if (bns.passiveCreditsPerSec > 0) {
-        teamEcon.credits += bns.passiveCreditsPerSec * dt;
+      if (!teamEcon) continue;
+
+      if (!teamEcon.lowPower) {
+        const bns = this.getTeamAggregateBonuses(t);
+        if (bns.passiveCreditsPerSec > 0) {
+          teamEcon.credits += bns.passiveCreditsPerSec * dt;
+        }
+        if (bns.passiveCrystalsPerSec > 0) {
+          teamEcon.crystals += bns.passiveCrystalsPerSec * dt;
+        }
       }
-      if (bns.passiveCrystalsPerSec > 0) {
-        teamEcon.crystals += bns.passiveCrystalsPerSec * dt;
+
+      // Always update dynamic reserve Power Grid capacitor storage even when recovering from lowPower
+      const grid = teamEcon.powerGrid;
+      if (grid) {
+        const curStorage = this.powerStorageByTeam[t] ?? grid.storage;
+        const deltaStorage =
+          grid.balance >= 0
+            ? Math.max(4, grid.balance * 0.55) * dt
+            : grid.balance * 0.85 * dt;
+        const nextStorage = Math.max(0, Math.min(grid.storageMax, curStorage + deltaStorage));
+        this.powerStorageByTeam[t] = nextStorage;
+        const wasDeficit = grid.isDeficit;
+        const updatedGrid = computePowerGridState({
+          generated: grid.generated,
+          consumed: grid.consumed,
+          storage: nextStorage,
+          storageMax: grid.storageMax,
+          reactorCount: grid.reactorCount,
+          maxReactorTier: grid.maxReactorTier,
+          researchBonusPct: grid.researchBonusPct,
+          shieldRegenBonusPct: grid.shieldRegenBonusPct,
+        });
+        teamEcon.powerGrid = updatedGrid;
+        teamEcon.lowPower = updatedGrid.isDeficit;
+        if (!wasDeficit && updatedGrid.isDeficit && t === PLAYER_TEAM) {
+          this.setStatusBanner('คำเตือน: พลังงานไฟฟ้าไม่เพียงพอ! กำลังผลิตและก่อสร้างลดลง -50%', 3.6);
+        }
       }
     }
 
@@ -3380,10 +4033,13 @@ export class GameSimulation {
       const tpl = BUILDING_TEMPLATES[b.typeId];
       const econ = this.getEconomy(b.team);
       const bonuses = this.getTeamAggregateBonuses(b.team);
+      const grid = econ.powerGrid;
 
-      // Construction progress
+      // Construction progress (driven by 5-Level Power Grid construction multiplier: 0.5x .. 1.3x)
       if (!b.isComplete) {
-        const powerFactor = econ.lowPower && b.typeId !== BuildingTypeId.PowerReactor ? 0.5 : 1;
+        const basePowerFactor = grid?.constructionMultiplier ?? (econ.lowPower ? 0.5 : 1.0);
+        const powerFactor =
+          b.typeId === BuildingTypeId.PowerReactor ? Math.max(1.0, basePowerFactor) : basePowerFactor;
         const buildSpeed = 1 + bonuses.buildSpeedPct;
         const delta = (dt * powerFactor * buildSpeed) / Math.max(0.1, tpl.buildTime);
         b.buildProgress = Math.min(1, b.buildProgress + delta);
@@ -3396,13 +4052,14 @@ export class GameSimulation {
         continue;
       }
 
-      // Active Repair Mode restoration (consumes credits progressively like classic RTS)
+      // Active Repair Mode restoration (scales with 5-Level Power Grid repair multiplier: 0.6x .. 1.3x)
       if (b.isRepairing) {
         if (b.hp >= b.maxHp - 0.01) {
           b.hp = b.maxHp;
           b.isRepairing = false;
         } else {
-          const repairRate = REPAIR_BUILDING_HP_PER_SEC * (econ.lowPower ? 0.6 : 1.0);
+          const repairPowerMult = grid?.repairMultiplier ?? (econ.lowPower ? 0.6 : 1.0);
+          const repairRate = REPAIR_BUILDING_HP_PER_SEC * repairPowerMult;
           const wantedHp = Math.min(b.maxHp - b.hp, repairRate * dt);
           const baseCost = Math.max(400, tpl.creditCost) * BUILDING_REPAIR_COST_RATIO;
           const costPerHp = baseCost / Math.max(1, b.maxHp);
@@ -3444,31 +4101,36 @@ export class GameSimulation {
         }
       }
 
-      // Passive Strategic Resource Generation (Data Core for Research, Quantum Core for Nuclear/Skills)
+      // Hardcore Scarce Strategic Resource Generation (minimal realistic trickle; harvesting is essential)
       if (!econ.lowPower) {
         if (b.typeId === BuildingTypeId.CrystalRefinery) {
-          econ.alloy += 1.5 * dt;
-          econ.bioMass += 1.4 * dt;
-          econ.dataCores += 0.9 * dt;
+          const refTier = REFINERY_UPGRADE_TIERS[(b.upgradeLevel ?? 1) - 1] ?? REFINERY_UPGRADE_TIERS[0];
+          const pm = refTier.passiveYieldMultiplier;
+          econ.alloy += 0.2 * pm * dt;
+          econ.bioMass += 0.18 * pm * dt;
+          econ.dataCores += 0.14 * pm * dt;
+          if ((b.upgradeLevel ?? 1) >= 2) {
+            econ.credits += (b.upgradeLevel === 3 ? 0.95 : 0.45) * dt;
+          }
         } else if (b.typeId === BuildingTypeId.Barracks) {
-          econ.bioMass += 0.9 * dt;
-          econ.dataCores += 0.5 * dt;
+          econ.bioMass += 0.12 * dt;
+          econ.dataCores += 0.08 * dt;
         } else if (b.typeId === BuildingTypeId.CommandCore) {
-          econ.quantumCores += 0.35 * dt;
-          econ.bioMass += 0.5 * dt;
-          econ.dataCores += 0.65 * dt;
+          econ.quantumCores += 0.05 * dt;
+          econ.bioMass += 0.08 * dt;
+          econ.dataCores += 0.1 * dt;
         } else if (b.typeId === BuildingTypeId.ResearchLab) {
-          econ.quantumCores += 0.75 * dt;
-          econ.dataCores += 1.85 * dt;
+          econ.quantumCores += 0.12 * dt;
+          econ.dataCores += 0.32 * dt;
         } else if (isNuclearCommandBuilding(b.typeId)) {
-          econ.quantumCores += 0.85 * dt;
+          econ.quantumCores += 0.14 * dt;
         } else if (tpl.isSpecialAbilityCenter) {
-          econ.quantumCores += 0.65 * dt;
-          econ.dataCores += 0.45 * dt;
+          econ.quantumCores += 0.1 * dt;
+          econ.dataCores += 0.08 * dt;
         } else if (isMapControlBuilding(b.typeId)) {
           const lvl = b.upgradeLevel ?? 1;
-          econ.dataCores += (0.5 + 0.25 * (lvl - 1)) * dt;
-          econ.quantumCores += 0.28 * dt;
+          econ.dataCores += (0.09 + 0.05 * (lvl - 1)) * dt;
+          econ.quantumCores += 0.05 * dt;
         }
       }
 
@@ -3537,6 +4199,7 @@ export class GameSimulation {
   }
 
   private onBuildingCompleted(b: BuildingState): void {
+    this.invalidateTeamBonusCache(b.team);
     this.recomputeEnergyForTeam(b.team);
     const tpl = BUILDING_TEMPLATES[b.typeId];
     if (tpl.passiveBonus) {
@@ -3589,7 +4252,8 @@ export class GameSimulation {
       ) {
         categoryProdBonus += bonuses.airProdSpeedPct;
       }
-      const speedFactor = (econ.lowPower ? 0.55 : 1.0) * multiFactoryBonus * categoryProdBonus;
+      const powerProdMult = econ.powerGrid?.productionMultiplier ?? (econ.lowPower ? 0.5 : 1.0);
+      const speedFactor = powerProdMult * multiFactoryBonus * categoryProdBonus;
       current.remainingTime -= dt * speedFactor;
 
       if (current.remainingTime <= 0) {
@@ -3643,11 +4307,14 @@ export class GameSimulation {
 
       const econ = this.getEconomy(team);
       const bonuses = this.getTeamAggregateBonuses(team);
-      const researchRate = (econ.lowPower ? 0.55 : 1.0) * (1 + bonuses.researchSpeedPct);
+      const gridResearchBonus = econ.powerGrid?.researchBonusPct ?? 0;
+      const gridPowerFactor = econ.powerGrid?.productionMultiplier ?? (econ.lowPower ? 0.5 : 1.0);
+      const researchRate = gridPowerFactor * (1 + bonuses.researchSpeedPct + gridResearchBonus);
       job.remainingTime -= dt * researchRate;
       if (job.remainingTime <= 0) {
         this.activeResearch[team] = null;
         this.completedTechs[team].add(job.upgradeId);
+        this.invalidateTeamBonusCache(team);
         const finishedTech = TECH_UPGRADES[job.upgradeId];
         this.applyRetroactiveTeamBuffs(team, finishedTech?.effects);
         if (team === PLAYER_TEAM) {
@@ -3668,11 +4335,29 @@ export class GameSimulation {
 
       const weatherMods = this.getActiveWeatherModifiers();
 
-      // Passive faction + Veteran + Tech/Building self-repair regeneration
+      // Track individual unit survival duration & periodic survival honor milestones
+      const prevSurv = u.survivalTimeSec ?? 0;
+      const nextSurv = prevSurv + dt;
+      u.survivalTimeSec = nextSurv;
+      if (
+        u.team === PLAYER_TEAM &&
+        Math.floor(prevSurv / 30) < Math.floor(nextSurv / 30) &&
+        nextSurv >= 90
+      ) {
+        this.syncUnitMilitaryHonors(u, {
+          eventId: `surv_${u.id}_${Math.floor(nextSurv / 30)}`,
+          survivalTimeSec: nextSurv,
+        });
+      }
+
+      // Passive faction + Veteran + Tech/Building + out-of-combat Honor regeneration
+      const outOfCombat = u.shieldRechargeDelay <= 0.05 && u.status !== UnitOrderStatus.Attacking;
+      const honorRegen = outOfCombat ? (u.honorBonuses?.outOfCombatRegenPerSec ?? 0) : 0;
       const totalRegen =
         faction.bonuses.regenPerSecond +
         VETERANCY_TIERS[u.rank].regenPerSec +
-        bonuses.regenPerSec;
+        bonuses.regenPerSec +
+        honorRegen;
       if (totalRegen > 0 && u.hp < u.maxHp) {
         u.hp = Math.min(u.maxHp, u.hp + totalRegen * dt);
       }
@@ -3866,13 +4551,17 @@ export class GameSimulation {
 
   private updateHarvesterUnit(u: UnitState, dt: number): void {
     const tpl = UNIT_TEMPLATES[u.classId];
-    const capacity = tpl.harvestCapacity ?? 100;
+    const capacity = tpl.harvestCapacity ?? 60;
     const factionBonus = FACTIONS[u.factionId].bonuses.harvestMultiplier;
     const techBonus = 1 + this.getTeamAggregateBonuses(u.team).harvestPct;
 
     if (u.status === UnitOrderStatus.Returning) {
+      u.isLoadingOre = false;
       const ref = this.findNearestRefinery(u.team, u.col, u.row);
       if (!ref) {
+        u.isUnloading = false;
+        u.unloadProgress = 0;
+        this.harvesterUnloadLedger.delete(u.id);
         u.status = UnitOrderStatus.Idle;
         return;
       }
@@ -3882,45 +4571,108 @@ export class GameSimulation {
       const dist = Math.hypot(u.col - rc, u.row - rr);
 
       if (dist <= 2.35) {
-        const deliveredCredits = Math.round(u.cargo * 3.2 * factionBonus * techBonus);
-        const deliveredCrystals = Math.round(u.cargo * 0.45 * factionBonus * techBonus);
-        const deliveredAlloy = Math.round(u.cargo * 0.65 * factionBonus * techBonus);
-        const econ = this.getEconomy(u.team);
-        econ.credits += deliveredCredits;
-        econ.crystals += deliveredCrystals;
-        econ.alloy += deliveredAlloy;
-        econ.bioMass += deliveredAlloy;
-        econ.dataCores += deliveredAlloy;
-        if (u.team === PLAYER_TEAM) {
-          this.stats.crystalsHarvested += deliveredCrystals;
-        }
-        this.emit({
-          type: 'crystal_deposited',
-          team: u.team,
-          credits: deliveredCredits,
-          crystals: deliveredCrystals,
-          col: rc,
-          row: rr,
-        });
-        u.cargo = 0;
         u.path = [];
-        this.assignHarvesterTask(u);
-      } else if (u.path.length === 0) {
-        const drop = findNearestWalkableTile(
-          this.map,
-          { col: Math.round(rc), row: Math.round(rr) },
-          4,
-          u.team,
-        );
-        if (drop) {
-          u.path = findTilePath(this.map, { col: u.col, row: u.row }, drop, true, 7200, u.team);
+        const econ = this.getEconomy(u.team);
+        let ledger = this.harvesterUnloadLedger.get(u.id);
+        if (!ledger) {
+          const refTier =
+            REFINERY_UPGRADE_TIERS[(ref.upgradeLevel ?? 1) - 1] ?? REFINERY_UPGRADE_TIERS[0];
+          const refMult = refTier.harvestYieldMultiplier;
+          // Hardcore scarce yields: ~69 CR, ~6 Crystals, ~10 Data Cores per full 60-ore load
+          ledger = {
+            targetCredits: Math.max(12, Math.round(u.cargo * 1.15 * factionBonus * techBonus * refMult)),
+            targetCrystals: Math.max(2, Math.round(u.cargo * 0.1 * factionBonus * techBonus * refMult)),
+            targetAlloy: Math.max(3, Math.round(u.cargo * 0.16 * factionBonus * techBonus * refMult)),
+            deliveredCredits: 0,
+            deliveredCrystals: 0,
+            deliveredAlloy: 0,
+          };
+          this.harvesterUnloadLedger.set(u.id, ledger);
+          u.unloadProgress = 0;
+        }
+
+        // Progressive 3D hydraulic dump bed unloading (realistic heavy refinery processing: ~2.6s)
+        u.isUnloading = true;
+        const UNLOAD_DURATION = 2.6;
+        const nextProg = Math.min(1, (u.unloadProgress ?? 0) + dt / UNLOAD_DURATION);
+        u.unloadProgress = nextProg;
+        u.cargo = Math.max(0, u.cargo - (capacity / UNLOAD_DURATION) * dt);
+
+        // Stream resources smoothly as ore pours out of the tilting hopper
+        const desiredCredits = Math.round(ledger.targetCredits * nextProg);
+        const desiredCrystals = Math.round(ledger.targetCrystals * nextProg);
+        const desiredAlloy = Math.round(ledger.targetAlloy * nextProg);
+        const dCred = Math.max(0, desiredCredits - ledger.deliveredCredits);
+        const dCrys = Math.max(0, desiredCrystals - ledger.deliveredCrystals);
+        const dAlloy = Math.max(0, desiredAlloy - ledger.deliveredAlloy);
+
+        if (dCred > 0) econ.credits += dCred;
+        if (dCrys > 0) {
+          econ.crystals += dCrys;
+          if (u.team === PLAYER_TEAM) this.stats.crystalsHarvested += dCrys;
+        }
+        if (dAlloy > 0) {
+          econ.alloy += dAlloy;
+          econ.bioMass += dAlloy;
+          econ.dataCores += dAlloy;
+        }
+        ledger.deliveredCredits += dCred;
+        ledger.deliveredCrystals += dCrys;
+        ledger.deliveredAlloy += dAlloy;
+
+        if (nextProg >= 1 || u.cargo <= 0.05) {
+          // Deliver any exact remainder & transition back to EMPTY STATE
+          const remCred = Math.max(0, ledger.targetCredits - ledger.deliveredCredits);
+          const remCrys = Math.max(0, ledger.targetCrystals - ledger.deliveredCrystals);
+          const remAlloy = Math.max(0, ledger.targetAlloy - ledger.deliveredAlloy);
+          if (remCred > 0) econ.credits += remCred;
+          if (remCrys > 0) {
+            econ.crystals += remCrys;
+            if (u.team === PLAYER_TEAM) this.stats.crystalsHarvested += remCrys;
+          }
+          if (remAlloy > 0) {
+            econ.alloy += remAlloy;
+            econ.bioMass += remAlloy;
+            econ.dataCores += remAlloy;
+          }
+          this.emit({
+            type: 'crystal_deposited',
+            team: u.team,
+            credits: ledger.targetCredits,
+            crystals: ledger.targetCrystals,
+            col: rc,
+            row: rr,
+          });
+          this.harvesterUnloadLedger.delete(u.id);
+          u.cargo = 0;
+          u.isUnloading = false;
+          u.unloadProgress = 0;
+          u.path = [];
+          this.assignHarvesterTask(u);
+        }
+      } else {
+        u.isUnloading = false;
+        u.unloadProgress = 0;
+        if (u.path.length === 0) {
+          const drop = findNearestWalkableTile(
+            this.map,
+            { col: Math.round(rc), row: Math.round(rr) },
+            4,
+            u.team,
+          );
+          if (drop) {
+            u.path = findTilePath(this.map, { col: u.col, row: u.row }, drop, true, 7200, u.team);
+          }
         }
       }
       return;
     }
 
     // Harvesting state or Idle harvester
+    u.isUnloading = false;
+    u.unloadProgress = 0;
     if (u.status === UnitOrderStatus.Idle && u.path.length === 0) {
+      u.isLoadingOre = false;
       this.assignHarvesterTask(u);
       return;
     }
@@ -3931,6 +4683,7 @@ export class GameSimulation {
         : null;
 
       if (!targetTile || targetTile.type !== TileType.Crystal || targetTile.crystalDensity <= 0.05) {
+        u.isLoadingOre = false;
         u.harvestTarget = this.findNearestCrystalTile(u.col, u.row);
         if (!u.harvestTarget) {
           if (u.cargo > 0) {
@@ -3947,12 +4700,14 @@ export class GameSimulation {
       const dist = Math.hypot(u.col - targetTile.col, u.row - targetTile.row);
       if (dist <= 1.25) {
         u.path = [];
+        u.isLoadingOre = true;
         const weatherHarvest = this.getActiveWeatherModifiers().harvestMultiplier;
-        const harvestRate = 24 * factionBonus * techBonus * weatherHarvest;
+        // Hardcore slow mining rate (~9.2s to extract a full 60-ore load)
+        const harvestRate = 6.5 * factionBonus * techBonus * weatherHarvest;
         const extracted = Math.min(capacity - u.cargo, harvestRate * dt);
         u.cargo += extracted;
-        // Mirror MineralNode (maxAmount = 1500): smoothly deplete tile ratio so 3D crystals shrink down to 35% min scale
-        targetTile.crystalDensity = Math.max(0, targetTile.crystalDensity - extracted / 1500);
+        // Scarce mineral nodes (maxAmount = 520): crystal patches deplete ~3x faster, forcing map expansion
+        targetTile.crystalDensity = Math.max(0, targetTile.crystalDensity - extracted / 520);
 
         // Throttled harvest tick event for crystalline mining audio & spark VFX
         const nextSoundAt = this.harvesterSoundCooldowns.get(u.id) ?? 0;
@@ -3970,6 +4725,7 @@ export class GameSimulation {
 
         if (u.cargo >= capacity - 0.1) {
           u.cargo = capacity;
+          u.isLoadingOre = false;
           u.status = UnitOrderStatus.Returning;
           const ref = this.findNearestRefinery(u.team, u.col, u.row);
           if (ref) {
@@ -3984,8 +4740,11 @@ export class GameSimulation {
             }
           }
         }
-      } else if (u.path.length === 0 && u.harvestTarget) {
-        u.path = findTilePath(this.map, { col: u.col, row: u.row }, u.harvestTarget, true, 7200, u.team);
+      } else {
+        u.isLoadingOre = false;
+        if (u.path.length === 0 && u.harvestTarget) {
+          u.path = findTilePath(this.map, { col: u.col, row: u.row }, u.harvestTarget, true, 7200, u.team);
+        }
       }
     }
   }
@@ -4095,6 +4854,7 @@ export class GameSimulation {
           const weatherDmgMult = isEnergyWeapon
             ? this.getActiveWeatherModifiers().energyDamageMultiplier
             : 1.0;
+          const nucleusBoost = this.getNucleusOverloadRemaining(u.team) > 0 ? 1.35 : 1.0;
           const totalDamage =
             tpl.damage *
             factionMult *
@@ -4102,7 +4862,8 @@ export class GameSimulation {
             vetMult *
             weatherDmgMult *
             coverSpec.damageBonusMult *
-            formSpec.damageMult;
+            formSpec.damageMult *
+            nucleusBoost;
           const weaponColor =
             tpl.weaponType === WeaponType.EMP || tpl.weaponType === WeaponType.Ion
               ? 0xa855f7
@@ -4236,39 +4997,108 @@ export class GameSimulation {
 
   private applyUnitSeparation(dt: number): void {
     const n = this.units.length;
+    if (n <= 1) return;
+
+    // Spatial-hash grid (2-tile cells) avoids O(N^2) pairwise checks during 16-team large battles
+    const grid = this.separationGrid;
+    grid.clear();
+    const CELL_SHIFT = 1; // 2x2 tile buckets
+    const STRIDE = 1024;
+
+    for (let i = 0; i < n; i++) {
+      const u = this.units[i];
+      const cx = Math.floor(u.col) >> CELL_SHIFT;
+      const cy = Math.floor(u.row) >> CELL_SHIFT;
+      const key = cy * STRIDE + cx;
+      let bucket = grid.get(key);
+      if (!bucket) {
+        bucket = [];
+        grid.set(key, bucket);
+      }
+      bucket.push(u);
+    }
+
     for (let i = 0; i < n; i++) {
       const a = this.units[i];
-      const aAir = UNIT_TEMPLATES[a.classId].isAircraft;
-      const rA = UNIT_TEMPLATES[a.classId].radius;
-      for (let j = i + 1; j < n; j++) {
-        const b = this.units[j];
-        if (aAir !== UNIT_TEMPLATES[b.classId].isAircraft) continue;
-        const dx = b.col - a.col;
-        const dy = b.row - a.row;
-        const minDist = rA + UNIT_TEMPLATES[b.classId].radius;
-        const dSq = dx * dx + dy * dy;
-        if (dSq >= minDist * minDist || dSq < 0.00001) continue;
+      const aTpl = UNIT_TEMPLATES[a.classId];
+      const aAir = aTpl.isAircraft;
+      const rA = aTpl.radius;
+      const cx = Math.floor(a.col) >> CELL_SHIFT;
+      const cy = Math.floor(a.row) >> CELL_SHIFT;
 
-        const d = Math.sqrt(dSq);
-        const push = ((minDist - d) * 1.4) * dt;
-        const nx = dx / d;
-        const ny = dy / d;
+      for (let oy = -1; oy <= 1; oy++) {
+        for (let ox = -1; ox <= 1; ox++) {
+          const bucket = grid.get((cy + oy) * STRIDE + (cx + ox));
+          if (!bucket) continue;
+          for (let k = 0; k < bucket.length; k++) {
+            const b = bucket[k];
+            // Process each unordered pair strictly once via stable ID order
+            if (b.id <= a.id) continue;
+            const bTpl = UNIT_TEMPLATES[b.classId];
+            if (aAir !== bTpl.isAircraft) continue;
 
-        const nextACol = a.col - nx * push;
-        const nextARow = a.row - ny * push;
-        const nextBCol = b.col + nx * push;
-        const nextBRow = b.row + ny * push;
+            const dx = b.col - a.col;
+            const dy = b.row - a.row;
+            const minDist = rA + bTpl.radius;
+            const dSq = dx * dx + dy * dy;
+            if (dSq >= minDist * minDist || dSq < 0.00001) continue;
 
-        if (aAir || getTileAt(this.map, Math.round(nextACol), Math.round(nextARow))?.walkable) {
-          a.col = nextACol;
-          a.row = nextARow;
-        }
-        if (aAir || getTileAt(this.map, Math.round(nextBCol), Math.round(nextBRow))?.walkable) {
-          b.col = nextBCol;
-          b.row = nextBRow;
+            const d = Math.sqrt(dSq);
+            const push = (minDist - d) * 1.4 * dt;
+            const nx = dx / d;
+            const ny = dy / d;
+
+            const nextACol = a.col - nx * push;
+            const nextARow = a.row - ny * push;
+            const nextBCol = b.col + nx * push;
+            const nextBRow = b.row + ny * push;
+
+            if (aAir || getTileAt(this.map, Math.round(nextACol), Math.round(nextARow))?.walkable) {
+              a.col = nextACol;
+              a.row = nextARow;
+            }
+            if (aAir || getTileAt(this.map, Math.round(nextBCol), Math.round(nextBRow))?.walkable) {
+              b.col = nextBCol;
+              b.row = nextBRow;
+            }
+          }
         }
       }
     }
+  }
+
+  /** Returns the Alliance Group (1..5) assigned to a team, or null if classic FFA */
+  getTeamAllianceGroup(team: TeamIndex): AllianceGroupId | null {
+    const g = this.teamInfos[team]?.allianceGroup ?? this.config.teamAlliances?.[team];
+    return g !== undefined && g >= 1 && g <= 5 ? g : null;
+  }
+
+  /** Returns true when two teams are on the same side (same teamIndex or same Alliance Group 1..5) */
+  areTeamsAllied(teamA: TeamIndex, teamB: TeamIndex): boolean {
+    if (teamA === teamB) return true;
+    const gA = this.getTeamAllianceGroup(teamA);
+    const gB = this.getTeamAllianceGroup(teamB);
+    return gA !== null && gB !== null && gA === gB;
+  }
+
+  /** Returns true when two teams are hostile enemies */
+  areTeamsHostile(teamA: TeamIndex, teamB: TeamIndex): boolean {
+    return !this.areTeamsAllied(teamA, teamB);
+  }
+
+  private isRevealedByAlliedSensor(team: TeamIndex, col: number, row: number): boolean {
+    for (const z of this.activeZones) {
+      if (!this.areTeamsAllied(z.team, team)) continue;
+      if (z.kind !== 'radar_reveal' && z.kind !== 'stealth_scan' && z.kind !== 'satellite_reveal') {
+        continue;
+      }
+      const dx = z.col - col;
+      const dy = z.row - row;
+      if (dx * dx + dy * dy <= z.radius * z.radius) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private findNearestHostileTarget(
@@ -4282,26 +5112,27 @@ export class GameSimulation {
     let bestRow = 0;
     let bestDist = maxRange;
 
-    // Prefer hostile units first (respecting StealthCommando optical cloak beyond 3.2 tiles)
+    // Prefer hostile units first (respecting optical cloak unless within 3.2 tiles or revealed by Tactical Radar/Stealth Scan)
     for (const u of this.units) {
-      if (u.team === myTeam || u.hp <= 0) continue;
+      if (this.areTeamsAllied(u.team, myTeam) || u.hp <= 0) continue;
       const d = Math.hypot(u.col - col, u.row - row);
+      if (d > bestDist) continue;
       const targetTpl = UNIT_TEMPLATES[u.classId];
       const isCloaked = Boolean(targetTpl.canCloak && u.attackCooldownRemaining <= 0.15);
-      if (isCloaked && d > 3.2) continue;
-      if (d <= bestDist) {
-        bestDist = d;
-        bestId = u.id;
-        bestCol = u.col;
-        bestRow = u.row;
+      if (isCloaked && d > 3.2 && !this.isRevealedByAlliedSensor(myTeam, u.col, u.row)) {
+        continue;
       }
+      bestDist = d;
+      bestId = u.id;
+      bestCol = u.col;
+      bestRow = u.row;
     }
 
     if (bestId) return { id: bestId, col: bestCol, row: bestRow };
 
     // Then hostile buildings
     for (const b of this.buildings) {
-      if (b.team === myTeam || b.hp <= 0) continue;
+      if (this.areTeamsAllied(b.team, myTeam) || b.hp <= 0) continue;
       const bc = b.col + b.widthTiles * 0.5;
       const br = b.row + b.heightTiles * 0.5;
       const d = Math.hypot(bc - col, br - row) - 0.6;
@@ -4338,6 +5169,11 @@ export class GameSimulation {
     color: number,
     attackerUnit: UnitState | null = null,
   ): void {
+    const honorDmgMult =
+      attackerUnit?.honorBonuses ? 1 + attackerUnit.honorBonuses.damageBonusPct : 1;
+    const effectiveRawDamage = rawDamage * honorDmgMult;
+    rawDamage = effectiveRawDamage;
+
     this.emit({
       type: 'weapon_fired',
       attackerId,
@@ -4353,7 +5189,7 @@ export class GameSimulation {
 
     if (splashRadius > 0) {
       for (const u of [...this.units]) {
-        if (u.team === team) continue;
+        if (this.areTeamsAllied(u.team, team)) continue;
         const d = Math.hypot(u.col - toCol, u.row - toRow);
         if (d <= splashRadius) {
           const spreadMult = FORMATION_SPECS[u.formation].splashDefenseMult;
@@ -4366,7 +5202,7 @@ export class GameSimulation {
         }
       }
       for (const b of [...this.buildings]) {
-        if (b.team === team) continue;
+        if (this.areTeamsAllied(b.team, team)) continue;
         const bc = b.col + b.widthTiles * 0.5;
         const br = b.row + b.heightTiles * 0.5;
         const d = Math.hypot(bc - toCol, br - toRow);
@@ -4398,7 +5234,7 @@ export class GameSimulation {
             let nextTarget: UnitState | null = null;
             let bestDist = atkTpl.chainRange;
             for (const candidate of this.units) {
-              if (candidate.team === team || candidate.hp <= 0 || hitIds.has(candidate.id)) continue;
+              if (this.areTeamsAllied(candidate.team, team) || candidate.hp <= 0 || hitIds.has(candidate.id)) continue;
               const d = Math.hypot(candidate.col - prevCol, candidate.row - prevRow);
               if (d <= bestDist) {
                 bestDist = d;
@@ -4445,6 +5281,7 @@ export class GameSimulation {
     const factionArmor = FACTIONS[target.factionId].bonuses.armorBonus;
     const techArmor = this.getTeamAggregateBonuses(target.team).armorBonus;
     const vetArmor = VETERANCY_TIERS[target.rank].armorBonus;
+    const honorArmorReduction = target.honorBonuses ? 1 - target.honorBonuses.armorBonusPct : 1;
     const totalArmor = tpl.armor + factionArmor + techArmor + vetArmor;
     const mitigation = 100 / (100 + totalArmor * 2.2);
     const coverMitigation = COVER_SPECS[target.cover].incomingDamageMult;
@@ -4454,7 +5291,13 @@ export class GameSimulation {
       : 1.0;
     const finalDamage = Math.max(
       4,
-      rawDamage * multiplier * mitigation * coverMitigation * boxDefMult * shieldDomeMult,
+      rawDamage *
+        multiplier *
+        mitigation *
+        coverMitigation *
+        boxDefMult *
+        shieldDomeMult *
+        honorArmorReduction,
     );
 
     // Energy shield absorbs incoming damage first and resets recharge delay
@@ -4479,9 +5322,23 @@ export class GameSimulation {
       target.hp = 0;
       const idx = this.units.findIndex((u) => u.id === target.id);
       if (idx !== -1) this.units.splice(idx, 1);
+      // Prevent dead-unit map leaks & dangling UI pointers
+      this.harvesterSoundCooldowns.delete(target.id);
+      this.harvesterUnloadLedger.delete(target.id);
+      if (this.hoveredUnitId === target.id) this.hoveredUnitId = null;
+      if (this.inspectedEnemyUnitId === target.id) this.inspectedEnemyUnitId = null;
 
       if (attacker) {
+        const isDefensiveKill = this.isNearAlliedBuilding(attacker.team, target.col, target.row, 9);
         this.recordUnitKill(attacker, 1, 50);
+        if (isDefensiveKill) {
+          attacker.defensiveKills = (attacker.defensiveKills ?? 0) + 1;
+        }
+        this.syncUnitMilitaryHonors(attacker, {
+          eventId: `kill_${attacker.id}_${target.id}`,
+          killsDelta: 1,
+          defensiveKillsDelta: isDefensiveKill ? 1 : 0,
+        });
         if (attacker.team === PLAYER_TEAM) {
           this.stats.enemiesDestroyed++;
         }
@@ -4548,10 +5405,19 @@ export class GameSimulation {
       this.occupyBuildingTiles(target, false);
       const idx = this.buildings.findIndex((b) => b.id === target.id);
       if (idx !== -1) this.buildings.splice(idx, 1);
+      if (this.hoveredBuildingId === target.id) this.hoveredBuildingId = null;
+      if (this.inspectedEnemyBuildingId === target.id) this.inspectedEnemyBuildingId = null;
+      this.invalidateTeamBonusCache(target.team);
       this.recomputeEnergyForTeam(target.team);
 
       if (attacker) {
         this.recordUnitKill(attacker, 2, 90);
+        attacker.structuresDestroyed = (attacker.structuresDestroyed ?? 0) + 1;
+        this.syncUnitMilitaryHonors(attacker, {
+          eventId: `bldg_${attacker.id}_${target.id}`,
+          killsDelta: 1,
+          structuresDestroyedDelta: 1,
+        });
         if (attacker.team === PLAYER_TEAM) {
           this.stats.enemiesDestroyed++;
         }
@@ -4566,6 +5432,18 @@ export class GameSimulation {
         col: target.col + target.widthTiles * 0.5,
         row: target.row + target.heightTiles * 0.5,
         size: 'building',
+        color: this.getTeamInfo(target.team).colorNum,
+      });
+      this.emit({
+        type: 'building_destroyed',
+        buildingId: target.id,
+        typeId: target.typeId,
+        team: target.team,
+        killerTeam: attacker?.team,
+        col: target.col + target.widthTiles * 0.5,
+        row: target.row + target.heightTiles * 0.5,
+        widthTiles: target.widthTiles,
+        heightTiles: target.heightTiles,
         color: this.getTeamInfo(target.team).colorNum,
       });
     }
@@ -4610,6 +5488,66 @@ export class GameSimulation {
     });
   }
 
+  private isNearAlliedBuilding(team: TeamIndex, col: number, row: number, radius: number): boolean {
+    for (const b of this.buildings) {
+      if (b.team !== team || b.hp <= 0) continue;
+      const bc = b.col + b.widthTiles * 0.5;
+      const br = b.row + b.heightTiles * 0.5;
+      if (Math.hypot(bc - col, br - row) <= radius) return true;
+    }
+    return false;
+  }
+
+  private syncUnitMilitaryHonors(
+    unit: UnitState,
+    delta: {
+      eventId: string;
+      killsDelta?: number;
+      assistsDelta?: number;
+      survivalTimeSec?: number;
+      structuresDestroyedDelta?: number;
+      defensiveKillsDelta?: number;
+    },
+  ): void {
+    if (unit.team !== PLAYER_TEAM) return;
+    const { record, newlyAwarded } = militaryHonorsManager.recordUnitCombatProgress({
+      eventId: delta.eventId,
+      unitKey: unit.id,
+      unitClassId: unit.classId,
+      factionId: unit.factionId,
+      killsDelta: delta.killsDelta,
+      assistsDelta: delta.assistsDelta,
+      survivalTimeSec: delta.survivalTimeSec ?? unit.survivalTimeSec,
+      structuresDestroyedDelta: delta.structuresDestroyedDelta,
+      defensiveKillsDelta: delta.defensiveKillsDelta,
+      veterancyRank: unit.rank,
+    });
+
+    unit.honorMedals = record.earnedMedals.map((m) => m.medalId);
+    unit.honorStatuses = [...record.honorStatuses];
+    unit.honorBonuses = computeCappedUnitHonorBonuses(record);
+
+    for (const notif of newlyAwarded) {
+      this.setStatusBanner(
+        `เกียรติยศทางการทหาร! ${notif.unitNameTh} ได้รับ ${notif.medal.nameTh}`,
+        3.8,
+      );
+      this.emit({
+        type: 'unit_medal_awarded',
+        unitId: unit.id,
+        classId: unit.classId,
+        team: unit.team,
+        factionId: unit.factionId,
+        medalId: notif.medal.id,
+        medalNameTh: notif.medal.nameTh,
+        medalNameEn: notif.medal.nameEn,
+        summaryTh: notif.summaryTh,
+        col: unit.col,
+        row: unit.row,
+      });
+    }
+  }
+
   // ==================== ENERGY, FOG OF WAR & VICTORY ====================
 
   private recomputeAllEnergies(): void {
@@ -4624,18 +5562,57 @@ export class GameSimulation {
     let produced = 0;
     let consumed = 0;
     let capBonus = 16;
+    let storageMax = 120;
+    let reactorCount = 0;
+    let maxReactorTier: 1 | 2 | 3 = 1;
+    let researchBonusPct = 0;
+    let shieldRegenBonusPct = 0;
+
     for (const b of this.buildings) {
       if (b.team !== team || !b.isComplete) continue;
       const bTpl = BUILDING_TEMPLATES[b.typeId];
       if (bTpl.powerDelta >= 0) produced += bTpl.powerDelta;
       else consumed += Math.abs(bTpl.powerDelta);
       capBonus += bTpl.unitCapBonus;
+
+      if (b.typeId === BuildingTypeId.PowerReactor) {
+        reactorCount++;
+        const lvl = (b.upgradeLevel ?? 1) as 1 | 2 | 3;
+        if (lvl > maxReactorTier) maxReactorTier = lvl;
+        const tierSpec = POWER_REACTOR_UPGRADE_TIERS[lvl - 1] ?? POWER_REACTOR_UPGRADE_TIERS[0];
+        const factionSpec = FACTION_REACTOR_IDENTITIES[b.factionId];
+        produced += tierSpec.bonusPowerMw;
+        storageMax += Math.round(tierSpec.bonusStorage * (factionSpec?.storageMultiplier ?? 1));
+        if (lvl >= 2 && factionSpec) {
+          researchBonusPct += factionSpec.researchBonusPerTier * (lvl - 1);
+          shieldRegenBonusPct += factionSpec.shieldRegenBonusPerTier * (lvl - 1);
+        }
+      }
     }
+
     const bonuses = this.getTeamAggregateBonuses(team);
     const boostedProduced = Math.round(produced * (1 + bonuses.powerOutputPct));
+    const currentStorage =
+      this.powerStorageByTeam[team] !== undefined
+        ? Math.min(storageMax, this.powerStorageByTeam[team])
+        : Math.round(storageMax * 0.65);
+    this.powerStorageByTeam[team] = currentStorage;
+
+    const powerGrid = computePowerGridState({
+      generated: boostedProduced,
+      consumed,
+      storage: currentStorage,
+      storageMax,
+      reactorCount,
+      maxReactorTier,
+      researchBonusPct,
+      shieldRegenBonusPct,
+    });
+
     econ.energyProduced = boostedProduced;
     econ.energyConsumed = consumed;
-    econ.lowPower = consumed > boostedProduced;
+    econ.lowPower = powerGrid.isDeficit;
+    econ.powerGrid = powerGrid;
     econ.unitCap = Math.max(24, capBonus);
   }
 
@@ -4654,7 +5631,7 @@ export class GameSimulation {
     const techVisionBonus = this.getTeamAggregateBonuses(PLAYER_TEAM).visionBonus;
 
     for (const u of this.units) {
-      if (u.team !== PLAYER_TEAM) continue;
+      if (!this.areTeamsAllied(u.team, PLAYER_TEAM)) continue;
       const vision =
         (UNIT_TEMPLATES[u.classId].visionRange + factionVisionBonus + techVisionBonus) *
         nightVisionMult;
@@ -4662,7 +5639,7 @@ export class GameSimulation {
     }
 
     for (const b of this.buildings) {
-      if (b.team !== PLAYER_TEAM) continue;
+      if (!this.areTeamsAllied(b.team, PLAYER_TEAM)) continue;
       const lvl = b.upgradeLevel ?? 1;
       const upgradeVisionBonus = isMapControlBuilding(b.typeId)
         ? (MAP_CONTROL_UPGRADE_TIERS[lvl - 1]?.visionBonus ?? 0)
@@ -4678,7 +5655,7 @@ export class GameSimulation {
 
     // Active tactical reveal zones (Radar Sweep, Quantum Scanner, Satellite Uplink, Nuclear Fallout)
     for (const z of this.activeZones) {
-      if (z.team !== PLAYER_TEAM) continue;
+      if (!this.areTeamsAllied(z.team, PLAYER_TEAM)) continue;
       if (
         z.kind === 'radar_reveal' ||
         z.kind === 'stealth_scan' ||
@@ -4717,16 +5694,20 @@ export class GameSimulation {
 
   private checkMatchOutcome(): void {
     const playerBuildings = this.buildings.filter((b) => b.team === PLAYER_TEAM).length;
-    const enemyBuildings = this.buildings.filter((b) => b.team !== PLAYER_TEAM).length;
+    const hostileBuildings = this.buildings.filter((b) =>
+      this.areTeamsHostile(b.team, PLAYER_TEAM),
+    ).length;
 
     if (playerBuildings === 0) {
       this.outcome = MatchOutcome.Defeat;
+      this.aiController.onMatchEnded(MatchOutcome.Defeat);
       this.emit({ type: 'match_ended', outcome: MatchOutcome.Defeat });
       return;
     }
 
-    if (enemyBuildings === 0) {
+    if (hostileBuildings === 0) {
       this.outcome = MatchOutcome.Victory;
+      this.aiController.onMatchEnded(MatchOutcome.Victory);
       this.emit({ type: 'match_ended', outcome: MatchOutcome.Victory });
     }
   }
@@ -4769,6 +5750,18 @@ export class GameSimulation {
       buildings: this.buildings.map((b) => ({ ...b })),
       selectedUnitIds: this.getSelectedUnitIds(),
       selectedBuildingId: this.getSelectedBuildingId(),
+      inspectedEnemyUnitId:
+        this.inspectedEnemyUnitId &&
+        this.units.some((u) => u.id === this.inspectedEnemyUnitId && u.team !== PLAYER_TEAM)
+          ? this.inspectedEnemyUnitId
+          : null,
+      inspectedEnemyBuildingId:
+        this.inspectedEnemyBuildingId &&
+        this.buildings.some(
+          (b) => b.id === this.inspectedEnemyBuildingId && b.team !== PLAYER_TEAM,
+        )
+          ? this.inspectedEnemyBuildingId
+          : null,
       hoveredUnitId: this.hoveredUnitId,
       hoveredBuildingId: this.hoveredBuildingId,
       hoveredTile: this.hoveredTile ? { ...this.hoveredTile } : null,
@@ -4782,6 +5775,8 @@ export class GameSimulation {
       nuclearBuildingBuilt: this.hasNuclearBuilding(PLAYER_TEAM),
       nuclearCanAfford: this.canAffordNuclearWeapon(PLAYER_TEAM),
       tacticalAbilities: this.getTacticalAbilityStatuses(PLAYER_TEAM),
+      tacticalSuperWeapons: this.getTacticalSuperWeaponStatuses(PLAYER_TEAM),
+      nucleusOverloadRemaining: this.getNucleusOverloadRemaining(PLAYER_TEAM),
       activeZones: this.activeZones.map((z) => ({ ...z })),
       lastCommand: this.lastCommand ? { ...this.lastCommand } : null,
       fogVersion: this.fogVersion,
@@ -4789,5 +5784,224 @@ export class GameSimulation {
       rallyPoint: this.rallyPoints[PLAYER_TEAM] ? { ...this.rallyPoints[PLAYER_TEAM]! } : null,
       activeFormation: this.activeFormation,
     };
+  }
+
+  // ==================== DETERMINISTIC MATCH SAVE / LOAD ====================
+
+  exportMatchSave(): MatchSaveData {
+    // RLE-encode Fog of War grid for ultra-compact storage (~2-6 KB instead of 260 KB)
+    const fogRle: number[] = [];
+    if (this.fogGrid.length > 0) {
+      let curVal = this.fogGrid[0];
+      let runLen = 1;
+      for (let i = 1; i < this.fogGrid.length; i++) {
+        const v = this.fogGrid[i];
+        if (v === curVal) {
+          runLen++;
+        } else {
+          fogRle.push(curVal, runLen);
+          curVal = v;
+          runLen = 1;
+        }
+      }
+      fogRle.push(curVal, runLen);
+    }
+
+    // Store crystal density values for all crystal tiles so depleted fields restore accurately
+    const crystalTileDeltas: Array<[number, number]> = [];
+    for (let i = 0; i < this.map.tiles.length; i++) {
+      const tile = this.map.tiles[i];
+      if (tile.type === TileType.Crystal) {
+        crystalTileDeltas.push([i, Math.round(tile.crystalDensity * 1000) / 1000]);
+      }
+    }
+
+    return {
+      version: 1,
+      savedAtIso: new Date().toISOString(),
+      config: this.getConfig(),
+      elapsedSeconds: this.elapsedSeconds,
+      dayNightCycleSeconds: this.dayNightCycleSeconds,
+      dayNightSpeedMultiplier: this.dayNightSpeedMultiplier,
+      environmentLocked: this.environmentLocked,
+      weatherType: this.weatherType,
+      weatherRemainingSeconds: this.weatherRemainingSeconds,
+      weatherTotalDuration: this.weatherTotalDuration,
+      weatherIntensity: this.weatherIntensity,
+      weatherRngState: this.weatherRngState,
+      outcome: this.outcome,
+      stats: { ...this.stats },
+      activeFormation: this.activeFormation,
+      commandCounter: this.commandCounter,
+      entityCounter: this.entityCounter,
+      jobCounter: this.jobCounter,
+      gateGroupCounter: this.gateGroupCounter,
+      zoneCounter: this.zoneCounter,
+      teamInfos: this.teamInfos.map((t) => ({ ...t })),
+      economies: this.economies.map((e) => ({
+        ...e,
+        powerGrid: e.powerGrid ? { ...e.powerGrid } : undefined,
+      })),
+      powerStorageByTeam: [...this.powerStorageByTeam],
+      units: this.units.map((u) => ({
+        ...u,
+        path: u.path.map((p) => ({ ...p })),
+        harvestTarget: u.harvestTarget ? { ...u.harvestTarget } : null,
+        attackMoveGoal: u.attackMoveGoal ? { ...u.attackMoveGoal } : null,
+        honorBonuses: u.honorBonuses ? { ...u.honorBonuses } : undefined,
+      })),
+      buildings: this.buildings.map((b) => ({ ...b })),
+      productionQueues: this.productionQueues.map((q) => q.map((j) => ({ ...j }))),
+      completedTechs: this.completedTechs.map((s) => Array.from(s)),
+      activeResearch: this.activeResearch.map((r) => (r ? { ...r } : null)),
+      rallyPoints: this.rallyPoints.map((r) => (r ? { ...r } : null)),
+      abilityCooldowns: this.abilityCooldowns.map((m) => Array.from(m.entries())),
+      activeZones: this.activeZones.map((z) => ({ ...z })),
+      crystalTileDeltas,
+      fogRle,
+    };
+  }
+
+  importMatchSave(save: MatchSaveData): boolean {
+    if (!save || save.version !== 1 || !save.config || !Array.isArray(save.buildings) || !Array.isArray(save.units)) {
+      return false;
+    }
+
+    this.config = {
+      ...DEFAULT_MATCH_CONFIG,
+      ...save.config,
+      teamCount: clampTeamCount(save.config.teamCount),
+    };
+    this.map = createProceduralBattlefield({
+      sizeId: this.config.mapSizeId,
+      biomeId: this.config.biomeId,
+      seed: this.config.seed,
+      teamCount: this.config.teamCount,
+    });
+
+    // Restore exact mineral crystal patch depletion state
+    if (Array.isArray(save.crystalTileDeltas)) {
+      for (const [idx, density] of save.crystalTileDeltas) {
+        if (idx >= 0 && idx < this.map.tiles.length && Number.isFinite(density)) {
+          this.map.tiles[idx].crystalDensity = Math.max(0, Math.min(1, density));
+        }
+      }
+    }
+
+    // Restore Fog of War grid from RLE
+    const totalCells = this.map.cols * this.map.rows;
+    this.fogGrid = new Uint8Array(totalCells);
+    if (Array.isArray(save.fogRle) && save.fogRle.length >= 2) {
+      let cursor = 0;
+      for (let i = 0; i + 1 < save.fogRle.length && cursor < totalCells; i += 2) {
+        const val = save.fogRle[i];
+        const len = Math.max(0, save.fogRle[i + 1]);
+        const end = Math.min(totalCells, cursor + len);
+        this.fogGrid.fill(val, cursor, end);
+        cursor = end;
+      }
+    }
+
+    this.elapsedSeconds = Number.isFinite(save.elapsedSeconds) ? save.elapsedSeconds : 0;
+    this.dayNightCycleSeconds = Number.isFinite(save.dayNightCycleSeconds)
+      ? save.dayNightCycleSeconds
+      : DAY_PHASE_SECONDS;
+    this.dayNightSpeedMultiplier = Number.isFinite(save.dayNightSpeedMultiplier)
+      ? save.dayNightSpeedMultiplier
+      : 1;
+    this.environmentLocked = Boolean(save.environmentLocked);
+    this.weatherType = save.weatherType ?? WeatherType.Clear;
+    this.weatherRemainingSeconds = save.weatherRemainingSeconds ?? 42;
+    this.weatherTotalDuration = save.weatherTotalDuration ?? 42;
+    this.weatherIntensity = save.weatherIntensity ?? 0;
+    this.weatherRngState = save.weatherRngState ?? 2097;
+    this.outcome = save.outcome ?? MatchOutcome.Ongoing;
+    this.paused = false;
+    this.stats = {
+      unitsProduced: save.stats?.unitsProduced ?? 0,
+      buildingsBuilt: save.stats?.buildingsBuilt ?? 0,
+      enemiesDestroyed: save.stats?.enemiesDestroyed ?? 0,
+      crystalsHarvested: save.stats?.crystalsHarvested ?? 0,
+    };
+    this.activeFormation = save.activeFormation ?? FormationType.Line;
+    this.commandCounter = save.commandCounter ?? 0;
+    this.entityCounter = save.entityCounter ?? 0;
+    this.jobCounter = save.jobCounter ?? 0;
+    this.gateGroupCounter = save.gateGroupCounter ?? 0;
+    this.zoneCounter = save.zoneCounter ?? 0;
+
+    this.teamInfos = save.teamInfos.map((t) => ({ ...t }));
+    this.economies = save.economies.map((e) => ({
+      ...e,
+      powerGrid: e.powerGrid ? { ...e.powerGrid } : undefined,
+    }));
+    this.powerStorageByTeam = Array.isArray(save.powerStorageByTeam)
+      ? [...save.powerStorageByTeam]
+      : [];
+    this.units = save.units.map((u) => ({
+      ...u,
+      path: Array.isArray(u.path) ? u.path.map((p) => ({ ...p })) : [],
+      harvestTarget: u.harvestTarget ? { ...u.harvestTarget } : null,
+      attackMoveGoal: u.attackMoveGoal ? { ...u.attackMoveGoal } : null,
+      honorBonuses: u.honorBonuses ? { ...u.honorBonuses } : undefined,
+    }));
+    this.buildings = save.buildings.map((b) => ({ ...b }));
+    this.productionQueues = save.productionQueues.map((q) => q.map((j) => ({ ...j })));
+    this.completedTechs = save.completedTechs.map((arr) => new Set(arr));
+    this.activeResearch = save.activeResearch.map((r) => (r ? { ...r } : null));
+    this.rallyPoints = save.rallyPoints.map((r) => (r ? { ...r } : null));
+    this.abilityCooldowns = save.abilityCooldowns.map((entries) => new Map(entries));
+    this.activeZones = save.activeZones.map((z) => ({ ...z }));
+
+    this.harvesterSoundCooldowns.clear();
+    this.harvesterUnloadLedger.clear();
+    this.teamBonusCache.clear();
+    this.hoveredUnitId = null;
+    this.hoveredBuildingId = null;
+    this.inspectedEnemyUnitId = null;
+    this.inspectedEnemyBuildingId = null;
+    this.hoveredTile = null;
+    this.lastCommand = null;
+
+    // Re-mark building tile walkability & gates on the freshly generated map
+    for (const b of this.buildings) {
+      this.occupyBuildingTiles(b, !b.isGate || !b.gateOpen);
+    }
+
+    this.aiController.reset();
+    this.recomputeAllEnergies();
+    this.recomputeFogOfWar();
+    this.setStatusBanner('โหลดสถานะการรบสำเร็จ — พร้อมบัญชาการต่อทันที!', 3.4);
+    this.emit({ type: 'simulation_reset', config: this.getConfig() });
+    return true;
+  }
+
+  saveMatchToStorage(): boolean {
+    if (typeof window === 'undefined' || !window.localStorage) return false;
+    try {
+      const payload = this.exportMatchSave();
+      window.localStorage.setItem(MATCH_SAVE_STORAGE_KEY, JSON.stringify(payload));
+      this.setStatusBanner('บันทึกสถานะการรบเรียบร้อยแล้ว (Match Saved)', 2.8);
+      return true;
+    } catch {
+      this.setStatusBanner('ไม่สามารถบันทึกเกมได้ (พื้นที่จัดเก็บเต็มหรือถูกจำกัด)', 3.0);
+      return false;
+    }
+  }
+
+  loadMatchFromStorage(): boolean {
+    if (typeof window === 'undefined' || !window.localStorage) return false;
+    try {
+      const raw = window.localStorage.getItem(MATCH_SAVE_STORAGE_KEY);
+      if (!raw) {
+        this.setStatusBanner('ไม่พบไฟล์บันทึกเกมที่เก็บไว้', 2.6);
+        return false;
+      }
+      const parsed = JSON.parse(raw) as MatchSaveData;
+      return this.importMatchSave(parsed);
+    } catch {
+      this.setStatusBanner('ไฟล์บันทึกเกมเสียหาย ไม่สามารถโหลดได้', 3.0);
+      return false;
+    }
   }
 }

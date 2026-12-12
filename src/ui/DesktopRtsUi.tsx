@@ -1,45 +1,50 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { thaiRtsVoiceEngine } from '../game/audio/ThaiRtsVoiceEngine';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import {
   AlertTriangle,
   ArrowUpCircle,
   Atom,
+  Ban,
+  BookOpen,
   Box,
+  Brain,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Clock,
   Compass,
   Cpu,
   Crosshair,
   Database,
   DoorClosed,
   DoorOpen,
+  FastForward,
   Eye,
-  Factory,
-  Flag,
-  Flame,
-  FlaskConical,
   Fuel,
   Gem,
-  Hand,
+  Hammer,
   Home,
+  Info,
   Layers,
   LogOut,
-  Maximize2,
+  Minus,
   Move,
-  OctagonX,
   Package,
   Pause,
+  Plane,
   Play,
+  Plus,
   Radar,
+  Radiation,
   Radio,
   RotateCw,
   Settings,
   Shield,
-  Shuffle,
   Sparkles,
   Swords,
+  Target,
   Trash2,
+  Trophy,
   UserSquare2,
   Users,
   Volume2,
@@ -48,12 +53,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import {
-  BUILDABLE_BUILDING_ORDER,
-  BUILDING_TEMPLATES,
-  BuildingCategory,
-  BuildingTypeId,
-} from '../game/data/buildingTemplates';
+import { BUILDING_TEMPLATES, BuildingTypeId } from '../game/data/buildingTemplates';
 import {
   COVER_SPECS,
   FORMATION_LIST,
@@ -61,38 +61,21 @@ import {
 } from '../game/data/campaignMissions';
 import { FACTIONS } from '../game/data/factions';
 import {
-  INFANTRY_DIVISIONS,
-  INFANTRY_TIER_RULES,
-  InfantryTier,
-} from '../game/data/infantryRoster60';
-import {
   FACTION_NUCLEAR_WEAPONS,
   MAP_CONTROL_UPGRADE_TIERS,
   TACTICAL_ABILITY_MAP,
   isMapControlBuilding,
-  isNuclearCommandBuilding,
 } from '../game/data/tacticalSystems';
-import {
-  TECH_CATEGORIES,
-  TECH_UPGRADE_LIST,
-  TECH_UPGRADES,
-  TechCategoryId,
-  TechUpgradeId,
-  getTechDataCoreCost,
-} from '../game/data/techUpgrades';
+import { TECH_UPGRADES, TechUpgradeId } from '../game/data/techUpgrades';
 import {
   getBuildingProfile,
   getCommanderProfile,
   getUnitProfile,
 } from '../game/data/unitProfiles';
-import {
-  FACTION_INFANTRY_60,
-  FACTION_ROSTER_60,
-  UNIT_TEMPLATES,
-  UnitCategory,
-  UnitClassId,
-} from '../game/data/unitTemplates';
+import { UNIT_TEMPLATES, UnitCategory, UnitClassId } from '../game/data/unitTemplates';
+import { MILITARY_MEDAL_BY_ID, UNIT_HONOR_STATUSES } from '../game/data/militaryHonors';
 import { getNextVeterancyKills, VETERANCY_TIERS } from '../game/data/veterancy';
+import { MilitaryMedalIcon2D } from './MilitaryMedalIcon2D';
 import {
   BattlefieldMap,
   CameraViewport,
@@ -102,13 +85,27 @@ import {
   TileType,
   UnitStance,
 } from '../game/simulation/types';
+import { resolveHealthBarColors } from '../game/three/AaaHealthBarSystem';
+import { AaaHealthBarWidget } from './AaaHealthBarWidget';
 import { AnimatedBuildingVisual } from './AnimatedBuildingVisual';
 import { AnimatedUnitAction3D, UnitActionAnimMode } from './AnimatedUnitAction3D';
+import {
+  BattleProductionDrawer,
+  ProductionDrawerTab,
+  ProductionTooltipPayload,
+} from './BattleProductionDrawer';
+import { FactionCornerSvg, FactionTechStripSvg } from './FactionHudGraphics';
 import { FACTION_HUD_THEMES } from './factionUiThemes';
+import { REFINERY_UPGRADE_TIERS, TacticalSuperWeaponId } from '../game/data/superWeaponData';
 import { NeonIconCanvas } from './NeonIconCanvas';
-import { Ra2NeonPowerBar } from './Ra2NeonPowerBar';
+import { RedAlertPowerBar } from './RedAlertPowerBar';
+import {
+  FACTION_REACTOR_IDENTITIES,
+  POWER_REACTOR_UPGRADE_TIERS,
+} from '../game/simulation/PowerGridSubsystem';
 import { StarCraftUnitPortrait } from './StarCraftUnitPortrait';
 import { MinimapMarker, TacticalMinimap } from './TacticalMinimap';
+import { TacticalSuperWeaponPanel } from './TacticalSuperWeaponPanel';
 
 export interface BattleAlertItem {
   id: string;
@@ -120,34 +117,17 @@ export interface BattleAlertItem {
   timeSec: number;
 }
 
-interface CommandTooltipData {
-  title: string;
-  hotkey?: string;
-  description: string;
-  creditCost?: number;
-  dataCoreCost?: number;
-  quantumCoreCost?: number;
-  crystalCost?: number;
-  energyDelta?: number;
-  requirement?: string;
-}
-
 type MinimapSizeMode = 'sm' | 'md' | 'lg';
-type RightSidebarSubTab = 'build' | 'infantry' | 'units' | 'tech';
 
-const MINIMAP_DIMS: Record<MinimapSizeMode, { w: number; h: number; label: string }> = {
-  sm: { w: 224, h: 136, label: 'S' },
-  md: { w: 272, h: 162, label: 'M' },
-  lg: { w: 292, h: 190, label: 'L' },
+const MINIMAP_DIMS: Record<MinimapSizeMode, { w: number; h: number }> = {
+  sm: { w: 264, h: 146 },
+  md: { w: 320, h: 168 },
+  lg: { w: 320, h: 212 },
 };
 
-const CORE_3_SPECIAL_UNITS: UnitClassId[] = [
-  UnitClassId.NeonHarvester,
-  UnitClassId.StealthCommando,
-  UnitClassId.OrbitalDreadnought,
-];
+const SIDEBAR_EASE = [0.16, 1, 0.3, 1] as const;
 
-const UNIT_GRID_18_SLOTS = Array.from({ length: 18 }, (_, i) => i);
+const UNIT_BAY_10_SLOTS = Array.from({ length: 10 }, (_, i) => i);
 
 export interface DesktopRtsUiProps {
   snapshot: SimulationSnapshot;
@@ -180,7 +160,11 @@ export interface DesktopRtsUiProps {
   onOpenUnitGenerator: () => void;
   onOpenUnitProfile: (unitClassId?: UnitClassId) => void;
   onOpenTechTree?: () => void;
-  onPortraitSpeak?: () => void;
+  onOpenChronicle?: () => void;
+  onOpenMedals?: () => void;
+  onOpenAiDashboard?: () => void;
+  unlockedMedalCount?: number;
+  totalMedalCount?: number;
   onRecallGroup: (group: number) => void;
   onAssignGroup: (group: number) => void;
   onSetStance: (stance: UnitStance) => void;
@@ -191,7 +175,14 @@ export interface DesktopRtsUiProps {
   onHoldPosition: () => void;
   onPatrolUnits: () => void;
   onSelectSingleUnit: (unitId: string) => void;
+  onSelectUnitsByClass?: (classId: UnitClassId) => void;
+  onInspectEnemyUnit?: (unitId: string | null, focusCamera?: boolean) => void;
+  onInspectEnemyBuilding?: (buildingId: string | null, focusCamera?: boolean) => void;
   onClearSelection: () => void;
+  gameSpeed?: number;
+  onSetGameSpeed?: (speed: number) => void;
+  commanderLevel?: number;
+  commanderRankTitle?: string;
   onSellBuilding: (buildingId: string) => void;
   onRepairBuilding: (buildingId: string) => void;
   onConvertWallToGate: (buildingId: string) => void;
@@ -199,20 +190,43 @@ export interface DesktopRtsUiProps {
   onRepairUnit: (unitId: string) => void;
   onDismissAlert: (id: string) => void;
   onReturnToMenu?: () => void;
-  onNextRandomMusic?: () => void;
   currentMusicTitle?: string;
   activeAbilityTargetId?: string | null;
   onActivateAbility?: (abilityId: string | null) => void;
   onUpgradeMapControlBuilding?: (buildingId: string) => void;
-  showSubtitles?: boolean;
+  onUpgradeRefineryBuilding?: (buildingId: string) => void;
+  onUpgradePowerReactorBuilding?: (buildingId: string) => void;
+  radarTargetMode?: boolean;
+  onTriggerSuperWeapon?: (id: TacticalSuperWeaponId) => void;
+  subtitlesEnabled?: boolean;
+  onToggleSubtitles?: () => void;
   children: React.ReactNode;
 }
 
-function formatClock(sec: number): string {
+function formatClockHMS(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
-  const mm = String(Math.floor(s / 60)).padStart(2, '0');
+  const hh = String(Math.floor(s / 3600)).padStart(2, '0');
+  const mm = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
   const ss = String(s % 60).padStart(2, '0');
-  return `${mm}:${ss}`;
+  return `${hh}:${mm}:${ss}`;
+}
+
+function formatCooldownCompact(sec: number): string {
+  const s = Math.max(0, Math.ceil(sec));
+  if (s >= 60) {
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  }
+  return `${s}s`;
+}
+
+function formatCooldownLongTh(sec: number): string {
+  const s = Math.max(0, Math.ceil(sec));
+  if (s >= 60) {
+    const mins = Math.floor(s / 60);
+    const rem = s % 60;
+    return rem > 0 ? `${mins} นาที ${rem} วินาที` : `${mins} นาที`;
+  }
+  return `${s} วินาที`;
 }
 
 export const DesktopRtsUi: React.FC<DesktopRtsUiProps> = ({
@@ -246,7 +260,11 @@ export const DesktopRtsUi: React.FC<DesktopRtsUiProps> = ({
   onOpenUnitGenerator,
   onOpenUnitProfile,
   onOpenTechTree,
-  onPortraitSpeak,
+  onOpenChronicle,
+  onOpenMedals,
+  onOpenAiDashboard,
+  unlockedMedalCount,
+  totalMedalCount,
   onRecallGroup,
   onAssignGroup,
   onSetStance,
@@ -257,7 +275,14 @@ export const DesktopRtsUi: React.FC<DesktopRtsUiProps> = ({
   onHoldPosition,
   onPatrolUnits,
   onSelectSingleUnit,
+  onSelectUnitsByClass,
+  onInspectEnemyUnit,
+  onInspectEnemyBuilding,
   onClearSelection,
+  gameSpeed = 1,
+  onSetGameSpeed,
+  commanderLevel = 12,
+  commanderRankTitle = 'ผู้บัญชาการกองทัพ',
   onSellBuilding,
   onRepairBuilding,
   onConvertWallToGate,
@@ -265,86 +290,46 @@ export const DesktopRtsUi: React.FC<DesktopRtsUiProps> = ({
   onRepairUnit,
   onDismissAlert,
   onReturnToMenu,
-  onNextRandomMusic,
   currentMusicTitle,
   activeAbilityTargetId = null,
   onActivateAbility,
   onUpgradeMapControlBuilding,
-  showSubtitles = true,
+  onUpgradeRefineryBuilding,
+  onUpgradePowerReactorBuilding,
+  radarTargetMode = false,
+  onTriggerSuperWeapon,
+  subtitlesEnabled = false,
+  onToggleSubtitles,
   children,
 }) => {
   const [minimapSize, setMinimapSize] = useState<MinimapSizeMode>('md');
-  const [rightSubTab, setRightSubTab] = useState<RightSidebarSubTab>('build');
-  const [buildingCategoryFilter, setBuildingCategoryFilter] = useState<'all' | BuildingCategory>('all');
-  const [unitDomainFilter, setUnitDomainFilter] = useState<'all' | 'vehicle' | 'air' | 'naval'>('all');
-  const [techCategoryFilter, setTechCategoryFilter] = useState<'all' | TechCategoryId>('all');
-  const [infantryTierFilter, setInfantryTierFilter] = useState<'all' | InfantryTier>('all');
+  const [drawerOpen, setDrawerOpen] = useState(true);
+  const [drawerTab, setDrawerTab] = useState<ProductionDrawerTab>('build');
   const [portrait3dInspect, setPortrait3dInspect] = useState(false);
   const [pingMode, setPingMode] = useState(false);
   const [objectivesOpen, setObjectivesOpen] = useState(true);
-  const [hoveredTip, setHoveredTip] = useState<CommandTooltipData | null>(null);
+  const [hoveredTip, setHoveredTip] = useState<ProductionTooltipPayload | null>(null);
   const [errorFlashKey, setErrorFlashKey] = useState<string | null>(null);
   const prevEconRef = useRef({ credits: 0, dataCores: 0, quantumCores: 0, crystals: 0 });
+  const [skillsDockExpanded, setSkillsDockExpanded] = useState(true);
   const [resourcePulse, setResourcePulse] = useState<{
     credits?: boolean;
     dataCores?: boolean;
     quantumCores?: boolean;
     crystals?: boolean;
   }>({});
-  const [hudVoiceState, setHudVoiceState] = useState<{
-    quote: string | null;
-    actionMode: UnitActionAnimMode;
-    key: number;
-  }>({ quote: null, actionMode: 'idle', key: 0 });
-  const [activeSubtitle, setActiveSubtitle] = useState<{
-    speakerNameTh: string;
-    archetypeLabelTh: string;
-    styleLabelTh: string;
-    line: string;
-    accentHex: string;
-    key: number;
-  } | null>(null);
 
+  // Hotkey [B] toggles Build & Production Drawer cleanly
   useEffect(() => {
-    let resetTimer: number | undefined;
-    let subtitleTimer: number | undefined;
-    const unsub = thaiRtsVoiceEngine.subscribe((ev) => {
-      const nextAction: UnitActionAnimMode =
-        ev.category === 'attack'
-          ? 'attack'
-          : ev.category === 'defend'
-            ? 'defend'
-            : ev.category === 'underFire'
-              ? 'damaged'
-              : 'idle';
-      setHudVoiceState((prev) => ({
-        quote: ev.line,
-        actionMode: nextAction,
-        key: prev.key + 1,
-      }));
-      const facHex = FACTIONS[ev.factionId]?.primaryHex ?? '#00F0FF';
-      setActiveSubtitle({
-        speakerNameTh: ev.speakerNameTh ?? FACTIONS[ev.factionId]?.name ?? 'ผู้บัญชาการ',
-        archetypeLabelTh: ev.unitArchetypeLabelTh,
-        styleLabelTh: ev.voiceStyleLabelTh,
-        line: ev.line,
-        accentHex: facHex,
-        key: Date.now(),
-      });
-      if (resetTimer !== undefined) window.clearTimeout(resetTimer);
-      resetTimer = window.setTimeout(() => {
-        setHudVoiceState((prev) => ({ ...prev, actionMode: 'idle' }));
-      }, 3200);
-      if (subtitleTimer !== undefined) window.clearTimeout(subtitleTimer);
-      subtitleTimer = window.setTimeout(() => {
-        setActiveSubtitle(null);
-      }, Math.max(2400, Math.min(4800, ev.durationMs + 450)));
-    });
-    return () => {
-      if (resetTimer !== undefined) window.clearTimeout(resetTimer);
-      if (subtitleTimer !== undefined) window.clearTimeout(subtitleTimer);
-      unsub();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === 'b' || e.key === 'B') {
+        setDrawerOpen((open) => !open);
+      }
     };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
   const triggerErrorFlash = (key: string) => {
@@ -365,6 +350,217 @@ export const DesktopRtsUi: React.FC<DesktopRtsUiProps> = ({
     econ.crystals >= nuclearSpec.nuclearCrystalCost;
   const nuclearReadyToFire = snapshot.superweaponReady && canAffordNuclear;
 
+  const playerBuildings = useMemo(
+    () => snapshot.buildings.filter((b) => b.team === PLAYER_TEAM),
+    [snapshot.buildings],
+  );
+
+  const playerUnits = useMemo(
+    () => snapshot.units.filter((u) => u.team === PLAYER_TEAM),
+    [snapshot.units],
+  );
+
+  const selectedUnits = useMemo(() => playerUnits.filter((u) => u.selected), [playerUnits]);
+
+  const selectedBuilding = useMemo(
+    () =>
+      snapshot.selectedBuildingId
+        ? snapshot.buildings.find((b) => b.id === snapshot.selectedBuildingId) ?? null
+        : null,
+    [snapshot.buildings, snapshot.selectedBuildingId],
+  );
+
+  // Inspected enemy unit or building (when player clicks a hostile target on 3D battlefield or cycles radar scan)
+  const inspectedEnemyUnit = useMemo(
+    () =>
+      snapshot.inspectedEnemyUnitId
+        ? snapshot.units.find(
+            (u) => u.id === snapshot.inspectedEnemyUnitId && u.team !== PLAYER_TEAM && u.hp > 0,
+          ) ?? null
+        : null,
+    [snapshot.units, snapshot.inspectedEnemyUnitId],
+  );
+
+  const inspectedEnemyBuilding = useMemo(
+    () =>
+      snapshot.inspectedEnemyBuildingId
+        ? snapshot.buildings.find(
+            (b) => b.id === snapshot.inspectedEnemyBuildingId && b.team !== PLAYER_TEAM && b.hp > 0,
+          ) ?? null
+        : null,
+    [snapshot.buildings, snapshot.inspectedEnemyBuildingId],
+  );
+
+  const isInspectingHostile = Boolean(inspectedEnemyUnit || inspectedEnemyBuilding);
+
+  const inspectedEnemyTeam = useMemo(() => {
+    const teamIdx = inspectedEnemyUnit?.team ?? inspectedEnemyBuilding?.team;
+    if (teamIdx === undefined) return null;
+    return snapshot.teams[teamIdx] ?? null;
+  }, [inspectedEnemyUnit, inspectedEnemyBuilding, snapshot.teams]);
+
+  const inspectedEnemyFaction = inspectedEnemyTeam
+    ? FACTIONS[inspectedEnemyTeam.factionId]
+    : null;
+
+  // Quick hostile targets list (visible enemy units first, then explored enemy buildings)
+  const detectableEnemyTargets = useMemo(() => {
+    const targets: Array<
+      | { kind: 'unit'; id: string; label: string; team: number; col: number; row: number }
+      | { kind: 'building'; id: string; label: string; team: number; col: number; row: number }
+    > = [];
+    for (const u of snapshot.units) {
+      if (u.team === PLAYER_TEAM || u.hp <= 0) continue;
+      if (UNIT_TEMPLATES[u.classId].canCloak) continue;
+      const c = Math.max(0, Math.min(map.cols - 1, Math.round(u.col)));
+      const r = Math.max(0, Math.min(map.rows - 1, Math.round(u.row)));
+      if ((fogGrid[r * map.cols + c] ?? 0) >= 1) {
+        targets.push({
+          kind: 'unit',
+          id: u.id,
+          label: UNIT_TEMPLATES[u.classId].name,
+          team: u.team,
+          col: u.col,
+          row: u.row,
+        });
+      }
+    }
+    for (const b of snapshot.buildings) {
+      if (b.team === PLAYER_TEAM || b.hp <= 0) continue;
+      const c = Math.max(0, Math.min(map.cols - 1, Math.round(b.col)));
+      const r = Math.max(0, Math.min(map.rows - 1, Math.round(b.row)));
+      if ((fogGrid[r * map.cols + c] ?? 0) >= 1) {
+        targets.push({
+          kind: 'building',
+          id: b.id,
+          label: BUILDING_TEMPLATES[b.typeId].shortName,
+          team: b.team,
+          col: b.col,
+          row: b.row,
+        });
+      }
+    }
+    // Fallback: if fog hasn't revealed any yet, allow inspecting enemy command cores for tactical intel
+    if (targets.length === 0) {
+      for (const b of snapshot.buildings) {
+        if (b.team !== PLAYER_TEAM && b.hp > 0 && b.typeId === BuildingTypeId.CommandCore) {
+          targets.push({
+            kind: 'building',
+            id: b.id,
+            label: BUILDING_TEMPLATES[b.typeId].shortName,
+            team: b.team,
+            col: b.col,
+            row: b.row,
+          });
+        }
+      }
+    }
+    return targets;
+  }, [snapshot.units, snapshot.buildings, snapshot.fogVersion, fogGrid, map.cols, map.rows]);
+
+  const handleCycleEnemyInspect = (focusCamera = false) => {
+    if (detectableEnemyTargets.length === 0) return;
+    const currentId = inspectedEnemyUnit?.id ?? inspectedEnemyBuilding?.id ?? null;
+    const currentIdx = currentId
+      ? detectableEnemyTargets.findIndex((t) => t.id === currentId)
+      : -1;
+    const next = detectableEnemyTargets[(currentIdx + 1) % detectableEnemyTargets.length];
+    if (next.kind === 'unit') {
+      onInspectEnemyUnit?.(next.id, focusCamera);
+    } else {
+      onInspectEnemyBuilding?.(next.id, focusCamera);
+    }
+  };
+
+  const commandCore = useMemo(
+    () => playerBuildings.find((b) => b.typeId === BuildingTypeId.CommandCore) ?? null,
+    [playerBuildings],
+  );
+
+  const buildingUnderConstruction = useMemo(
+    () => playerBuildings.find((b) => !b.isComplete) ?? null,
+    [playerBuildings],
+  );
+
+  // Live per-minute income estimates from active buildings & harvesters
+  const incomeRates = useMemo(() => {
+    const refineries = playerBuildings.filter(
+      (b) => b.isComplete && b.typeId === BuildingTypeId.CrystalRefinery,
+    ).length;
+    const harvesters = playerUnits.filter((u) => u.classId === UnitClassId.NeonHarvester).length;
+    const labs = playerBuildings.filter(
+      (b) => b.isComplete && b.typeId === BuildingTypeId.ResearchLab,
+    ).length;
+    const reactors = playerBuildings.filter(
+      (b) => b.isComplete && b.typeId === BuildingTypeId.PowerReactor,
+    ).length;
+    const creditsPerMin = Math.round(140 + refineries * 150 + harvesters * 165);
+    const mineralsPerMin = Math.round(60 + refineries * 95 + harvesters * 115);
+    const quantumPerMin = Math.round(30 + reactors * 38 + labs * 55);
+    return { creditsPerMin, mineralsPerMin, quantumPerMin };
+  }, [playerBuildings, playerUnits]);
+
+  // Army breakdown for Commander Status & 2x5 Unit Bay
+  const armyGroups = useMemo(() => {
+    const mapByClass = new Map<
+      UnitClassId,
+      { classId: UnitClassId; count: number; totalHp: number; totalMaxHp: number; unitIds: string[] }
+    >();
+    let infantryCount = 0;
+    let vehicleCount = 0;
+    let airCount = 0;
+    for (const u of playerUnits) {
+      const tpl = UNIT_TEMPLATES[u.classId];
+      if (tpl.category === UnitCategory.Infantry) infantryCount++;
+      else if (tpl.isAircraft || tpl.category === UnitCategory.Aircraft || tpl.category === UnitCategory.Drone)
+        airCount++;
+      else vehicleCount++;
+
+      const cur = mapByClass.get(u.classId);
+      if (cur) {
+        cur.count++;
+        cur.totalHp += u.hp;
+        cur.totalMaxHp += u.maxHp;
+        cur.unitIds.push(u.id);
+      } else {
+        mapByClass.set(u.classId, {
+          classId: u.classId,
+          count: 1,
+          totalHp: u.hp,
+          totalMaxHp: u.maxHp,
+          unitIds: [u.id],
+        });
+      }
+    }
+    const groups = Array.from(mapByClass.values()).sort((a, b) => b.count - a.count);
+    return { groups, infantryCount, vehicleCount, airCount };
+  }, [playerUnits]);
+
+  const selectedUnitGroups = useMemo(() => {
+    if (selectedUnits.length <= 10) return null;
+    const mapByClass = new Map<
+      UnitClassId,
+      { classId: UnitClassId; count: number; totalHp: number; totalMaxHp: number; firstId: string }
+    >();
+    for (const u of selectedUnits) {
+      const cur = mapByClass.get(u.classId);
+      if (cur) {
+        cur.count++;
+        cur.totalHp += u.hp;
+        cur.totalMaxHp += u.maxHp;
+      } else {
+        mapByClass.set(u.classId, {
+          classId: u.classId,
+          count: 1,
+          totalHp: u.hp,
+          totalMaxHp: u.maxHp,
+          firstId: u.id,
+        });
+      }
+    }
+    return Array.from(mapByClass.values()).sort((a, b) => b.count - a.count);
+  }, [selectedUnits]);
+
   const hoveredCrystalInfo = useMemo(() => {
     const ht = snapshot.hoveredTile;
     if (!ht) return null;
@@ -376,49 +572,14 @@ export const DesktopRtsUi: React.FC<DesktopRtsUiProps> = ({
       row: ht.row,
       remaining: Math.max(0, Math.round(tile.crystalDensity)),
       max: Math.max(1, Math.round(tile.maxCrystalDensity)),
-      pct: Math.max(0, Math.min(100, Math.round((tile.crystalDensity / Math.max(1, tile.maxCrystalDensity)) * 100))),
+      pct: Math.max(
+        0,
+        Math.min(100, Math.round((tile.crystalDensity / Math.max(1, tile.maxCrystalDensity)) * 100)),
+      ),
     };
   }, [snapshot.hoveredTile, map]);
 
-  const playerBuildings = useMemo(
-    () => snapshot.buildings.filter((b) => b.team === PLAYER_TEAM),
-    [snapshot.buildings],
-  );
-
-  const completedBuildingSet = useMemo(() => {
-    const set = new Set<BuildingTypeId>();
-    for (const b of playerBuildings) {
-      if (b.isComplete) set.add(b.typeId);
-    }
-    return set;
-  }, [playerBuildings]);
-
-  const powerReactorCount = useMemo(
-    () =>
-      playerBuildings.filter(
-        (b) => b.typeId === BuildingTypeId.PowerReactor && b.isComplete,
-      ).length,
-    [playerBuildings],
-  );
-  const powerLoadPct = Math.min(
-    100,
-    Math.round((econ.energyConsumed / Math.max(1, econ.energyProduced)) * 100),
-  );
-
-  const selectedUnits = useMemo(
-    () => snapshot.units.filter((u) => u.team === PLAYER_TEAM && u.selected),
-    [snapshot.units],
-  );
-
-  const selectedBuilding = useMemo(
-    () =>
-      snapshot.selectedBuildingId
-        ? snapshot.buildings.find((b) => b.id === snapshot.selectedBuildingId) ?? null
-        : null,
-    [snapshot.buildings, snapshot.selectedBuildingId],
-  );
-
-  // Animated feedback when player earns resources
+  // Animated pulse when player earns resources
   useEffect(() => {
     const prev = prevEconRef.current;
     const c = Math.floor(econ.credits);
@@ -443,1918 +604,1964 @@ export const DesktopRtsUi: React.FC<DesktopRtsUiProps> = ({
     }
   }, [econ.credits, econ.dataCores, econ.quantumCores, econ.crystals]);
 
-  // Map queued unit counts by UnitClassId for live badges on production cards
-  const queuedCountByClass = useMemo(() => {
-    const mapCount = new Map<UnitClassId, number>();
-    for (const job of snapshot.productionQueue) {
-      mapCount.set(job.unitClassId, (mapCount.get(job.unitClassId) ?? 0) + 1);
-    }
-    return mapCount;
-  }, [snapshot.productionQueue]);
-
-  // Exact 18-slot (3×6) producible vehicle/air/naval bay: 15 faction units + 3 essential special/harvester units
-  const unitRoster18 = useMemo(
-    () => [...FACTION_ROSTER_60[playerTeam.factionId], ...CORE_3_SPECIAL_UNITS].slice(0, 18),
-    [playerTeam.factionId],
-  );
-
-  const filteredUnitRoster = useMemo(() => {
-    if (unitDomainFilter === 'all') return unitRoster18;
-    return unitRoster18.filter((id) => {
-      const tpl = UNIT_TEMPLATES[id];
-      const isAir = Boolean(tpl.isAircraft) || tpl.category === UnitCategory.Aircraft || tpl.category === UnitCategory.Drone;
-      const isNaval = Boolean(tpl.isNaval) || tpl.category === UnitCategory.Naval;
-      if (unitDomainFilter === 'air') return isAir;
-      if (unitDomainFilter === 'naval') return isNaval;
-      return !isAir && !isNaval;
-    });
-  }, [unitRoster18, unitDomainFilter]);
-
-  // 15 Infantry Division Units (Tier 1..Tier 5) for player's faction
-  const infantryDivision = INFANTRY_DIVISIONS[playerTeam.factionId];
-  const infantryRoster15 = useMemo(() => {
-    const all15 = FACTION_INFANTRY_60[playerTeam.factionId];
-    if (infantryTierFilter === 'all') return all15;
-    return all15.filter((id) => UNIT_TEMPLATES[id].infantryTier === infantryTierFilter);
-  }, [playerTeam.factionId, infantryTierFilter]);
-
   const aliveEnemyCount = useMemo(
     () => snapshot.teams.filter((t) => !t.isPlayer && t.alive).length,
     [snapshot.teams],
   );
   const totalEnemyCount = Math.max(1, snapshot.teams.length - 1);
+  const defeatedEnemies = totalEnemyCount - aliveEnemyCount;
+  const totalStockpile = Math.floor(econ.credits + econ.crystals + econ.quantumCores);
+  const resourceGoalTarget = 20000;
 
   const activeStance = selectedUnits.length > 0 ? selectedUnits[0].stance : null;
   const activeJob = snapshot.productionQueue[0] ?? null;
   const mmDims = MINIMAP_DIMS[minimapSize];
 
-  const cycleMinimapSize = () => {
-    setMinimapSize((prev) => (prev === 'sm' ? 'md' : prev === 'md' ? 'lg' : 'sm'));
-  };
+  // Extract primary Faction Special Abilities (slots 6 & 7 in 2x4 Command Grid) + extra Map Control abilities
+  const factionSpecialAbilities = useMemo(
+    () =>
+      snapshot.tacticalAbilities.filter((ab) => {
+        const spec = TACTICAL_ABILITY_MAP[ab.abilityId];
+        return spec && spec.kind !== 'map_control';
+      }),
+    [snapshot.tacticalAbilities],
+  );
+  const mapControlAbilities = useMemo(
+    () =>
+      snapshot.tacticalAbilities.filter((ab) => {
+        const spec = TACTICAL_ABILITY_MAP[ab.abilityId];
+        return spec && spec.kind === 'map_control' && ab.unlocked;
+      }),
+    [snapshot.tacticalAbilities],
+  );
 
-  // Primary unit or building for the LIVE STARCRAFT COMM PORTRAIT frame (with 100% unique motion DNA)
+  // Determine Commander / Friendly / Inspected Hostile Target Portrait Telemetry (Bottom-Left)
   const portraitEntity =
-    selectedUnits.length > 0
+    inspectedEnemyUnit && inspectedEnemyTeam && inspectedEnemyFaction
       ? {
-          kind: 'unit' as const,
-          unitClassId: selectedUnits[0].classId,
-          iconKey: selectedUnits[0].classId,
-          profile: getUnitProfile(selectedUnits[0].classId, playerTeam.factionId),
-          hpRatio: selectedUnits[0].hp / Math.max(1, selectedUnits[0].maxHp),
-          title: UNIT_TEMPLATES[selectedUnits[0].classId].name,
-          subtitle: selectedUnits[0].callsign,
-          status: selectedUnits[0].status,
-          rank: selectedUnits[0].rank,
-          kills: selectedUnits[0].kills,
+          kind: 'enemy_unit' as const,
+          isHostile: true,
+          unitClassId: inspectedEnemyUnit.classId,
+          iconKey: inspectedEnemyUnit.classId,
+          primaryHex: inspectedEnemyTeam.colorHex,
+          profile: getUnitProfile(inspectedEnemyUnit.classId, inspectedEnemyTeam.factionId),
+          hpCur: Math.ceil(inspectedEnemyUnit.hp),
+          hpMax: inspectedEnemyUnit.maxHp,
+          shieldCur: Math.ceil(inspectedEnemyUnit.shield),
+          shieldMax: Math.max(1, inspectedEnemyUnit.maxShield),
+          hasShield: inspectedEnemyUnit.maxShield > 0,
+          hpRatio: inspectedEnemyUnit.hp / Math.max(1, inspectedEnemyUnit.maxHp),
+          title: UNIT_TEMPLATES[inspectedEnemyUnit.classId].name,
+          subtitle: `${inspectedEnemyFaction.name} · ${VETERANCY_TIERS[inspectedEnemyUnit.rank].labelTh}`,
+          status: inspectedEnemyUnit.empDebuffRemaining > 0
+            ? `EMP ชะงัก (${Math.ceil(inspectedEnemyUnit.empDebuffRemaining)}s)`
+            : UNIT_TEMPLATES[inspectedEnemyUnit.classId].canCloak
+              ? 'หน่วยพรางตัว'
+              : inspectedEnemyUnit.status,
+          rank: inspectedEnemyUnit.rank,
+          kills: inspectedEnemyUnit.kills,
+          factionLabel: `${inspectedEnemyFaction.name} (ทีม ${inspectedEnemyTeam.teamIndex + 1})`,
+          col: inspectedEnemyUnit.col,
+          row: inspectedEnemyUnit.row,
         }
-      : selectedBuilding
+      : inspectedEnemyBuilding && inspectedEnemyTeam && inspectedEnemyFaction
         ? {
-            kind: 'building' as const,
+            kind: 'enemy_building' as const,
+            isHostile: true,
             unitClassId: undefined,
-            iconKey: selectedBuilding.typeId,
-            profile: getBuildingProfile(selectedBuilding.typeId, playerTeam.factionId),
-            hpRatio: selectedBuilding.hp / Math.max(1, selectedBuilding.maxHp),
-            title: BUILDING_TEMPLATES[selectedBuilding.typeId].shortName,
-            subtitle: selectedBuilding.isComplete ? 'โครงสร้างพร้อมใช้งาน' : 'กำลังก่อสร้าง',
-            status: selectedBuilding.isRepairing ? 'กำลังซ่อมแซม' : 'ออนไลน์',
+            iconKey: inspectedEnemyBuilding.typeId,
+            primaryHex: inspectedEnemyTeam.colorHex,
+            profile: getBuildingProfile(
+              inspectedEnemyBuilding.typeId,
+              inspectedEnemyTeam.factionId,
+            ),
+            hpCur: Math.ceil(inspectedEnemyBuilding.hp),
+            hpMax: inspectedEnemyBuilding.maxHp,
+            shieldCur: Math.round(inspectedEnemyBuilding.buildProgress * 100),
+            shieldMax: 100,
+            hasShield: true,
+            hpRatio: inspectedEnemyBuilding.hp / Math.max(1, inspectedEnemyBuilding.maxHp),
+            title: BUILDING_TEMPLATES[inspectedEnemyBuilding.typeId].shortName,
+            subtitle: `${inspectedEnemyFaction.name} · ${inspectedEnemyBuilding.isComplete ? 'ฐานปฏิบัติการศัตรู' : 'กำลังก่อสร้าง'}`,
+            status: inspectedEnemyBuilding.isRepairing
+              ? 'กำลังซ่อมแซม'
+              : inspectedEnemyBuilding.isComplete
+                ? 'ระบบป้องกันทำงาน'
+                : `สร้าง ${Math.round(inspectedEnemyBuilding.buildProgress * 100)}%`,
             rank: 0,
             kills: 0,
+            factionLabel: `${inspectedEnemyFaction.name} (ทีม ${inspectedEnemyTeam.teamIndex + 1})`,
+            col: inspectedEnemyBuilding.col,
+            row: inspectedEnemyBuilding.row,
           }
-        : {
-            kind: 'commander' as const,
-            unitClassId: undefined,
-            iconKey: BuildingTypeId.CommandCore,
-            profile: getCommanderProfile(playerTeam.factionId),
-            hpRatio: 1,
-            title: `${faction.codeNumber} ${faction.name}`,
-            subtitle: faction.weaponsSummaryTh,
-            status: 'ศูนย์บัญชาการออนไลน์',
-            rank: 0,
-            kills: snapshot.stats.enemiesDestroyed,
-          };
+        : selectedUnits.length > 0
+          ? {
+              kind: 'unit' as const,
+              isHostile: false,
+              unitClassId: selectedUnits[0].classId,
+              iconKey: selectedUnits[0].classId,
+              primaryHex: faction.primaryHex,
+              profile: getUnitProfile(selectedUnits[0].classId, playerTeam.factionId),
+              hpCur: Math.ceil(selectedUnits[0].hp),
+              hpMax: selectedUnits[0].maxHp,
+              shieldCur: Math.ceil(selectedUnits[0].shield),
+              shieldMax: Math.max(1, selectedUnits[0].maxShield),
+              hasShield: selectedUnits[0].maxShield > 0,
+              hpRatio: selectedUnits[0].hp / Math.max(1, selectedUnits[0].maxHp),
+              title: UNIT_TEMPLATES[selectedUnits[0].classId].name,
+              subtitle: `${VETERANCY_TIERS[selectedUnits[0].rank].labelTh} · ${selectedUnits[0].callsign}`,
+              status: selectedUnits[0].status,
+              rank: selectedUnits[0].rank,
+              kills: selectedUnits[0].kills,
+              factionLabel: faction.name,
+              col: selectedUnits[0].col,
+              row: selectedUnits[0].row,
+            }
+          : selectedBuilding
+            ? {
+                kind: 'building' as const,
+                isHostile: false,
+                unitClassId: undefined,
+                iconKey: selectedBuilding.typeId,
+                primaryHex: faction.primaryHex,
+                profile: getBuildingProfile(selectedBuilding.typeId, playerTeam.factionId),
+                hpCur: Math.ceil(selectedBuilding.hp),
+                hpMax: selectedBuilding.maxHp,
+                shieldCur: Math.round(selectedBuilding.buildProgress * 100),
+                shieldMax: 100,
+                hasShield: true,
+                hpRatio: selectedBuilding.hp / Math.max(1, selectedBuilding.maxHp),
+                title: BUILDING_TEMPLATES[selectedBuilding.typeId].shortName,
+                subtitle: selectedBuilding.isComplete ? 'โครงสร้างออนไลน์' : 'กำลังก่อสร้าง',
+                status: selectedBuilding.isRepairing ? 'กำลังซ่อมแซม' : 'พร้อมปฏิบัติการ',
+                rank: 0,
+                kills: 0,
+                factionLabel: faction.name,
+                col: selectedBuilding.col,
+                row: selectedBuilding.row,
+              }
+            : {
+                kind: 'commander' as const,
+                isHostile: false,
+                unitClassId: undefined,
+                iconKey: BuildingTypeId.CommandCore,
+                primaryHex: faction.primaryHex,
+                profile: getCommanderProfile(playerTeam.factionId),
+                hpCur: commandCore ? Math.ceil(commandCore.hp) : 750,
+                hpMax: commandCore ? commandCore.maxHp : 750,
+                shieldCur: Math.max(0, econ.energyProduced),
+                shieldMax: Math.max(100, Math.max(econ.energyProduced, econ.energyConsumed)),
+                hasShield: true,
+                hpRatio: commandCore ? commandCore.hp / Math.max(1, commandCore.maxHp) : 1,
+                title: 'COMMANDER',
+                subtitle: `Lv. ${commanderLevel} · ${commanderRankTitle}`,
+                status: factionTheme.techSystemNameTh,
+                rank: 0,
+                kills: snapshot.stats.enemiesDestroyed,
+                factionLabel: faction.name,
+                col: commandCore?.col ?? 0,
+                row: commandCore?.row ?? 0,
+              };
+
+  // Active Holographic Production / Construction / Research Status (Bottom-Right card)
+  const holoProductionStatus = useMemo(() => {
+    if (activeJob) {
+      const tpl = UNIT_TEMPLATES[activeJob.unitClassId];
+      const pct = Math.max(
+        0,
+        Math.min(
+          100,
+          Math.round(((activeJob.totalTime - activeJob.remainingTime) / Math.max(0.1, activeJob.totalTime)) * 100),
+        ),
+      );
+      return {
+        kind: 'unit' as const,
+        title: `โรงงานผลิตยูนิต · ${tpl.name}`,
+        subtitle: `กำลังผลิต... (${Math.ceil(activeJob.remainingTime)}s)`,
+        pct,
+        buildingId: tpl.producedBy,
+        cancelJobId: activeJob.id,
+        queueCount: snapshot.productionQueue.length,
+      };
+    }
+    if (buildingUnderConstruction) {
+      const tpl = BUILDING_TEMPLATES[buildingUnderConstruction.typeId];
+      const pct = Math.max(0, Math.min(100, Math.round(buildingUnderConstruction.buildProgress * 100)));
+      return {
+        kind: 'building' as const,
+        title: tpl.shortName,
+        subtitle: 'กำลังก่อสร้าง...',
+        pct,
+        buildingId: buildingUnderConstruction.typeId,
+        cancelJobId: null,
+        queueCount: 0,
+      };
+    }
+    if (snapshot.activeResearch) {
+      const tech = TECH_UPGRADES[snapshot.activeResearch.upgradeId];
+      const pct = Math.max(
+        0,
+        Math.min(
+          100,
+          Math.round(
+            ((snapshot.activeResearch.totalTime - snapshot.activeResearch.remainingTime) /
+              Math.max(0.1, snapshot.activeResearch.totalTime)) *
+              100,
+          ),
+        ),
+      );
+      return {
+        kind: 'tech' as const,
+        title: `วิจัย: ${tech.name}`,
+        subtitle: `กำลังวิเคราะห์... (${Math.ceil(snapshot.activeResearch.remainingTime)}s)`,
+        pct,
+        buildingId: BuildingTypeId.ResearchLab,
+        cancelJobId: null,
+        queueCount: 0,
+      };
+    }
+    return {
+      kind: 'idle' as const,
+      title: 'โรงงานผลิตยูนิตและฐานทัพ',
+      subtitle: 'พร้อมรับคำสั่งก่อสร้าง [B]',
+      pct: 100,
+      buildingId: BuildingTypeId.WarFactory,
+      cancelJobId: null,
+      queueCount: 0,
+    };
+  }, [activeJob, buildingUnderConstruction, snapshot.activeResearch, snapshot.productionQueue.length]);
+
+  const cycleFormation = () => {
+    const idx = FORMATION_LIST.findIndex((f) => f.id === snapshot.activeFormation);
+    const next = FORMATION_LIST[(idx + 1) % FORMATION_LIST.length];
+    onSetFormation(next.id);
+  };
+
+  const openDrawerToTab = (tab: ProductionDrawerTab) => {
+    if (drawerOpen && drawerTab === tab) {
+      setDrawerOpen(false);
+    } else {
+      setDrawerTab(tab);
+      setDrawerOpen(true);
+    }
+  };
+
+  const activeModeBanner =
+    placementMode ||
+    superweaponMode ||
+    radarTargetMode ||
+    activeAbilityTargetId ||
+    repairMode ||
+    attackMoveMode ||
+    pingMode;
 
   return (
+    <MotionConfig reducedMotion="user">
     <div
-      className={`flex h-screen w-screen flex-col overflow-hidden bg-[#08121F] text-[#E6F0FB] select-none ${factionTheme.cssClass}`}
+      className={`relative h-screen w-screen overflow-hidden bg-[#040a14] text-[#E6F4FF] select-none ${factionTheme.cssClass}`}
     >
       {/* ═══════════════════════════════════════════════════════════════════════ */}
-      {/* 01 – TOP RESOURCE BAR (4-RESOURCE STRICT ECONOMY + FACTION THEME)       */}
+      {/* FULL-SCREEN 3D PHOTOREALISTIC BATTLEFIELD VIEWPORT (100% UNOBSTRUCTED)  */}
       {/* ═══════════════════════════════════════════════════════════════════════ */}
-      <header
-        className="relative flex h-11 shrink-0 items-center justify-between gap-2 border-b px-3 shadow-[0_6px_22px_rgba(0,0,0,0.68)]"
+      <main className="absolute inset-0 z-0 h-full w-full overflow-hidden">{children}</main>
+
+      {/* Subtle corner vignette so floating neon HUD chrome pops cleanly over bright terrain */}
+      <div
+        className="pointer-events-none absolute inset-0 z-10"
         style={{
-          background: factionTheme.headerBg,
-          borderBottomColor: factionTheme.borderHex,
+          background:
+            'radial-gradient(ellipse at 50% 48%, transparent 58%, rgba(2, 8, 18, 0.42) 100%)',
         }}
-      >
-        {/* Top Team-Color Tactical Hairline Accent */}
-        <div
-          className="pointer-events-none absolute inset-x-0 top-0 h-[2px]"
-          style={{
-            background: `linear-gradient(90deg, ${playerTeam.colorHex} 0%, ${factionTheme.accentHex} 45%, transparent 100%)`,
-          }}
-        />
+      />
 
-        {/* Left: Faction Identity + Player Team Color Emblem + Match Clock & Map Seed */}
-        <div className="flex shrink-0 items-center gap-1.5">
-          <div
-            className="nw-chamfer-sm flex items-center gap-2 border px-2.5 py-0.5"
-            style={{
-              backgroundColor: factionTheme.resourceStripBg,
-              borderColor: playerTeam.colorHex,
-              boxShadow: `0 0 12px ${playerTeam.colorHex}33`,
-            }}
-            title={`สีทีมของคุณ: ${playerTeam.colorHex}`}
-          >
-            <span
-              className="h-2.5 w-2.5 shrink-0 rotate-45 border border-white/60"
-              style={{
-                backgroundColor: playerTeam.colorHex,
-                boxShadow: `0 0 8px ${playerTeam.colorHex}`,
-              }}
-            />
-            <span className="font-display text-xs font-bold tracking-wider whitespace-nowrap text-white">
-              {faction.codeNumber} {faction.name}
-            </span>
-          </div>
-          <div className="flex items-center gap-1 rounded-xs border border-white/15 bg-black/40 px-2 py-0.5">
-            <span className="text-[10px] font-medium text-slate-300">เวลา</span>
-            <span
-              className="font-display text-xs font-bold tabular-nums"
-              style={{ color: playerTeam.colorHex }}
-            >
-              {formatClock(snapshot.elapsedSeconds)}
-            </span>
-          </div>
-          <div
-            className="hidden items-center gap-1 rounded-xs border border-white/15 bg-black/40 px-2 py-0.5 xl:flex"
-            title="รหัสสุ่มแผนที่และตำแหน่งเกิด (Map Seed)"
-          >
-            <span className="font-mono text-[10px] text-slate-400">SEED</span>
-            <span className="font-mono text-[11px] font-bold text-slate-200 tabular-nums">
-              #{snapshot.config.seed}
-            </span>
-          </div>
-        </div>
-
-        {/* Center: Official 4-Resource Strip (Credits / Data Core / Quantum Core / Nuclear Crystal) + Power + Pop */}
+      {/* ═══════════════════════════════════════════════════════════════════════ */}
+      {/* 01 – TOP COMMAND BAR: BRAND · MINERALS / CREDITS / QUANTUM / POP · TIME */}
+      {/* ═══════════════════════════════════════════════════════════════════════ */}
+      <header className="pointer-events-none absolute inset-x-0 top-0 z-30 flex items-start justify-between gap-2 px-2 pt-1.5">
+        {/* Top-Left Brand Crest: NEON WAR + Per-Faction High-Tech OS Signature */}
         <div
-          className="nw-chamfer-sm flex items-center gap-2 border px-3 py-0.5"
-          style={{
-            backgroundColor: factionTheme.resourceStripBg,
-            borderColor: factionTheme.borderHex,
-            boxShadow: factionTheme.glowShadow,
-          }}
+          className="nw-hud-brand-crest pointer-events-auto relative flex shrink-0 flex-col gap-0.5 overflow-hidden py-1.5 pr-7 pl-3"
+          style={{ borderBottomColor: factionTheme.accentHex }}
         >
-          {/* 1. CREDITS — Construction & Unit Production ONLY */}
-          <div
-            className={`flex items-center gap-1 whitespace-nowrap ${resourcePulse.credits ? 'nw-resource-pulse' : ''}`}
-            title="Credits (เงินทุนหลักของกองทัพ: ใช้ก่อสร้างสิ่งปลูกสร้างและผลิตยูนิตทุกประเภท)"
-          >
-            <span className="font-display text-sm font-bold text-[#FFC247]">₵</span>
-            <span className="text-[11px] text-slate-200">เครดิต</span>
-            <span className="font-display text-sm font-bold text-[#FFC247] tabular-nums">
-              {Math.floor(econ.credits).toLocaleString()}
-            </span>
-          </div>
-
-          <div className="h-4 w-px bg-white/15" />
-
-          {/* 2. DATA CORE — Research & Map Control Upgrades ONLY */}
-          <div
-            className={`flex items-center gap-1 whitespace-nowrap ${resourcePulse.dataCores ? 'nw-resource-pulse' : ''}`}
-            title="Data Core (ใช้สำหรับการวิจัยเทคโนโลยีและอัปเกรดสถานีควบคุมแผนที่เท่านั้น — ห้ามใช้สร้างยูนิตหรือสิ่งปลูกสร้าง)"
-          >
-            <Database className="h-3.5 w-3.5 text-[#38BDF8]" />
-            <span className="text-[11px] text-slate-200">Data Core</span>
-            <span className="font-display text-sm font-bold text-[#38BDF8] tabular-nums">
-              {Math.floor(econ.dataCores).toLocaleString()}
-            </span>
-          </div>
-
-          <div className="h-4 w-px bg-white/15" />
-
-          {/* 3. QUANTUM CORE — Nuclear & Special Weapons Energy */}
-          <div
-            className={`flex items-center gap-1 whitespace-nowrap ${resourcePulse.quantumCores ? 'nw-resource-pulse' : ''}`}
-            title="Quantum Core (พลังงานสำหรับยิงอาวุธนิวเคลียร์และใช้งานสกิลพิเศษระดับสูง)"
-          >
-            <Atom className="h-3.5 w-3.5 text-purple-400" />
-            <span className="text-[11px] text-slate-200">Quantum</span>
-            <span className="font-display text-sm font-bold text-purple-300 tabular-nums">
-              {Math.floor(econ.quantumCores).toLocaleString()}
-            </span>
-          </div>
-
-          <div className="h-4 w-px bg-white/15" />
-
-          {/* 4. NUCLEAR CRYSTAL — Unlock & Launch Nuclear Weapons & Special Skills */}
-          <div
-            className={`flex items-center gap-1 whitespace-nowrap ${resourcePulse.crystals ? 'nw-resource-pulse' : ''}`}
-            title="Nuclear Crystal (ผลึกแร่นิวเคลียร์: ใช้ปลดล็อกและยิงอาวุธนิวเคลียร์รวมถึงสกิลพิเศษ)"
-          >
-            <Gem className="h-3.5 w-3.5 text-[#43E68B]" />
-            <span className="text-[11px] text-slate-200">ผลึกนิวเคลียร์</span>
-            <span className="font-display text-sm font-bold text-[#43E68B] tabular-nums">
-              {Math.floor(econ.crystals).toLocaleString()}
-            </span>
-          </div>
-
-          <div className="h-4 w-px bg-white/15" />
-
-          {/* Base Power Grid */}
-          <div
-            className="flex items-center gap-1 whitespace-nowrap"
-            title={`พลังงานไฟฟ้าฐาน: ผลิต ${econ.energyProduced} MW / ใช้ ${econ.energyConsumed} MW (โรงไฟฟ้าออนไลน์ ${powerReactorCount} แห่ง)`}
-          >
-            <Zap
-              className={`h-3.5 w-3.5 ${econ.lowPower ? 'text-[#FF425A]' : 'text-[#43E68B]'}`}
+          <div className="flex items-center gap-2.5">
+            <span
+              className="h-3.5 w-3.5 shrink-0 rotate-45 border border-white/80"
+              style={{
+                backgroundColor: factionTheme.accentHex,
+                boxShadow: `0 0 12px ${factionTheme.accentHex}`,
+              }}
+              title={`${faction.name} — ${factionTheme.techSystemNameTh}`}
             />
-            <div className="flex flex-col leading-none">
-              <div className="flex items-center gap-1">
+            <div className="leading-none">
+              <div className="flex items-center gap-2">
+                <div className="nw-neon-title-wrap">
+                  <div className="nw-neon-title-main font-display text-lg font-black tracking-[0.14em] whitespace-nowrap">
+                    NEON WAR
+                  </div>
+                </div>
                 <span
-                  className={`font-display text-xs font-bold tabular-nums ${
-                    econ.lowPower ? 'text-[#FF425A]' : 'text-[#43E68B]'
-                  }`}
+                  className="rounded-xs border px-1.5 py-0.5 font-display text-[9px] font-black tracking-widest uppercase"
+                  style={{
+                    borderColor: factionTheme.accentHex,
+                    color: factionTheme.accentHex,
+                    backgroundColor: 'rgba(2, 8, 18, 0.72)',
+                  }}
                 >
-                  {netPower >= 0 ? `+${netPower}` : netPower} MW
-                </span>
-                <span className="font-display text-[10px] font-semibold text-slate-300 tabular-nums">
-                  ({econ.energyProduced}/{econ.energyConsumed})
+                  {factionTheme.codeTag}
                 </span>
               </div>
-              <div className="mt-0.5 h-1 w-full overflow-hidden rounded-xs bg-black/50">
-                <div
-                  className={`h-full transition-all duration-300 ${
-                    econ.lowPower
-                      ? 'bg-[#FF425A]'
-                      : powerLoadPct > 80
-                        ? 'bg-[#FFC247]'
-                        : 'bg-gradient-to-r from-[#43E68B] to-[#00F0FF]'
-                  }`}
-                  style={{ width: `${Math.max(6, powerLoadPct)}%` }}
-                />
+              <div
+                className="font-display text-[10px] font-bold tracking-[0.18em] whitespace-nowrap"
+                style={{ color: factionTheme.secondaryHex }}
+              >
+                {faction.name} · {factionTheme.techSystemNameTh}
+              </div>
+            </div>
+          </div>
+          <FactionTechStripSvg
+            motif={factionTheme.techMotif}
+            accentHex={factionTheme.accentHex}
+            secondaryHex={factionTheme.secondaryHex}
+            className="mt-0.5"
+          />
+        </div>
+
+        {/* Top-Center Resource Hull: Minerals · Credits · Quantum Core · Data Core · Pop · Power */}
+        <div
+          className="nw-hud-resource-hull pointer-events-auto relative flex items-center gap-4 overflow-hidden px-7 py-1.5"
+          style={{ borderBottomColor: factionTheme.accentHex }}
+        >
+          <div
+            className="pointer-events-none absolute inset-x-6 top-0 h-[2px]"
+            style={{ background: factionTheme.railGradient }}
+          />
+          {/* 1. Minerals (Nuclear Crystal) */}
+          <div
+            className={`flex items-center gap-2 whitespace-nowrap ${resourcePulse.crystals ? 'nw-resource-pulse' : ''}`}
+            title="Minerals / Nuclear Crystal (แร่ผลึกพลังงานสำหรับอาวุธนิวเคลียร์และสกิลพิเศษ)"
+          >
+            <Gem className="h-6 w-6 shrink-0 text-sky-400 drop-shadow-[0_0_8px_rgba(56,189,248,0.85)]" />
+            <div className="leading-tight">
+              <div className="font-display text-xl font-black text-white tabular-nums">
+                {Math.floor(econ.crystals).toLocaleString()}
+              </div>
+              <div className="font-mono text-xs font-bold text-emerald-300 tabular-nums">
+                +{incomeRates.mineralsPerMin}/นาที
               </div>
             </div>
           </div>
 
-          <div className="h-4 w-px bg-white/15" />
+          <div className="h-8 w-px bg-sky-300/25" />
 
-          {/* Unit Population */}
-          <div className="flex items-center gap-1 whitespace-nowrap" title="Population (กำลังพล)">
-            <Users className="h-3.5 w-3.5 text-[#43E68B]" />
-            <span
-              className={`font-display text-sm font-bold tabular-nums ${
-                econ.unitCount >= econ.unitCap ? 'text-[#FFC247]' : 'text-[#43E68B]'
+          {/* 2. Credits */}
+          <div
+            className={`flex items-center gap-2 whitespace-nowrap ${resourcePulse.credits ? 'nw-resource-pulse' : ''}`}
+            title="Credits (ทุนหลักสำหรับก่อสร้างสิ่งปลูกสร้างและผลิตกองทัพทุกประเภท)"
+          >
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xs border border-amber-300/80 bg-amber-500/25 font-display text-base font-black text-amber-300 shadow-[0_0_10px_rgba(251,191,36,0.55)]">
+              ₵
+            </div>
+            <div className="leading-tight">
+              <div className="font-display text-xl font-black text-amber-200 tabular-nums">
+                {Math.floor(econ.credits).toLocaleString()}
+              </div>
+              <div className="font-mono text-xs font-bold text-emerald-300 tabular-nums">
+                +{incomeRates.creditsPerMin}/นาที
+              </div>
+            </div>
+          </div>
+
+          <div className="h-8 w-px bg-sky-300/25" />
+
+          {/* 3. Quantum Core */}
+          <div
+            className={`flex items-center gap-2 whitespace-nowrap ${resourcePulse.quantumCores ? 'nw-resource-pulse' : ''}`}
+            title="Quantum Core (แกนพลังงานควอนตัมสำหรับ Command Skills และอาวุธนิวเคลียร์)"
+          >
+            <Atom className="h-6 w-6 shrink-0 text-fuchsia-400 drop-shadow-[0_0_8px_rgba(232,121,249,0.85)]" />
+            <div className="leading-tight">
+              <div className="font-display text-xl font-black text-fuchsia-200 tabular-nums">
+                {Math.floor(econ.quantumCores).toLocaleString()}
+              </div>
+              <div className="font-mono text-xs font-bold text-emerald-300 tabular-nums">
+                +{incomeRates.quantumPerMin}/นาที
+              </div>
+            </div>
+          </div>
+
+          <div className="h-8 w-px bg-sky-300/25" />
+
+          {/* 4. Data Core (Strict Tech Research Economy) */}
+          <div
+            className={`flex items-center gap-1.5 whitespace-nowrap ${resourcePulse.dataCores ? 'nw-resource-pulse' : ''}`}
+            title="Data Core (ใช้สำหรับการวิจัยเทคโนโลยีและอัปเกรดสถานีควบคุมแผนที่เท่านั้น)"
+          >
+            <Database className="h-5 w-5 shrink-0 text-cyan-300" />
+            <div className="leading-tight">
+              <div className="font-display text-lg font-black text-cyan-200 tabular-nums">
+                {Math.floor(econ.dataCores).toLocaleString()}
+              </div>
+              <div className="font-mono text-xs font-bold text-sky-300">Data Core</div>
+            </div>
+          </div>
+
+          <div className="h-8 w-px bg-sky-300/25" />
+
+          {/* 5. Population & Base Power */}
+          <div className="flex items-center gap-3 whitespace-nowrap">
+            <div className="flex items-center gap-1.5" title="ประชากรกองทัพ (Population)">
+              <Users className="h-5 w-5 text-cyan-300" />
+              <span
+                className={`font-display text-xl font-black tabular-nums ${
+                  econ.unitCount >= econ.unitCap ? 'text-amber-300' : 'text-white'
+                }`}
+              >
+                {econ.unitCount} / {econ.unitCap}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setDrawerTab('build');
+                setDrawerOpen(true);
+                onStartPlacement(
+                  placementMode === BuildingTypeId.PowerReactor
+                    ? null
+                    : BuildingTypeId.PowerReactor,
+                );
+              }}
+              title={`พลังงานไฟฟ้า${faction.name}: ผลิต ${econ.energyProduced} MW / ใช้ ${econ.energyConsumed} MW (คลิกเพื่อสร้างโรงไฟฟ้า)`}
+              className={`flex cursor-pointer items-center gap-1 rounded-xs border px-2.5 py-1 font-display text-sm font-black tabular-nums transition-colors ${
+                econ.lowPower ? 'nw-red-tab-active nw-anim-alert' : 'hover:brightness-125'
               }`}
+              style={
+                econ.lowPower
+                  ? undefined
+                  : {
+                      borderColor: factionTheme.accentHex,
+                      backgroundColor: `${factionTheme.accentHex}22`,
+                      color: factionTheme.accentHex,
+                      boxShadow: `0 0 10px ${factionTheme.accentHex}33`,
+                    }
+              }
             >
-              {econ.unitCount}/{econ.unitCap}
-            </span>
+              <Zap className="h-4 w-4" />
+              {netPower >= 0 ? `+${netPower}` : netPower} MW
+            </button>
           </div>
         </div>
 
-        {/* Right: Sleek Futuristic Tactical Controls + Prominent Exit-to-Main-Menu */}
-        <div className="flex shrink-0 items-center gap-1">
-          <button
-            onClick={onToggleTacticalZoom}
-            className={`nw-btn flex cursor-pointer items-center gap-1 rounded-xs px-2.5 py-1 text-xs font-semibold whitespace-nowrap ${
-              tacticalZoom
-                ? 'border-[#FFC247] bg-[#FFC247]/20 text-[#FFC247]'
-                : 'text-slate-100'
-            }`}
-            title="สลับมุมมอง Tactical Zoom / Isometric (Tab)"
-          >
-            <Eye className="h-3.5 w-3.5" />
-            {tacticalZoom ? 'มุมมองยุทธวิธี' : 'ซูมยุทธวิธี [Tab]'}
-          </button>
-          <button
-            onClick={onFocusBase}
-            className="nw-btn flex cursor-pointer items-center gap-1 rounded-xs px-2.5 py-1 text-xs font-medium whitespace-nowrap text-slate-100"
-            title="กลับฐานหลัก (H)"
-          >
-            <Home className="h-3.5 w-3.5 text-[#38BDF8]" />
-            ฐานหลัก
-          </button>
-          {onOpenTechTree && (
+        {/* Top-Right Clock, Simulation Speed Controls (||, >, >>, >>>) & Quick System Utilities */}
+        <div className="pointer-events-auto flex shrink-0 flex-col items-end gap-1">
+          <div className="nw-hud-top-bar flex items-center gap-1.5 rounded-xs px-2.5 py-1.5">
+            <div className="flex items-center gap-1.5 pr-2">
+              <Clock className="h-4 w-4 text-sky-300" />
+              <span className="font-display text-lg font-extrabold tracking-wider text-white tabular-nums">
+                {formatClockHMS(snapshot.elapsedSeconds)}
+              </span>
+            </div>
+
             <button
-              onClick={onOpenTechTree}
-              className={`nw-btn flex cursor-pointer items-center gap-1 rounded-xs px-2.5 py-1 text-xs font-bold whitespace-nowrap ${
-                snapshot.activeResearch
-                  ? 'border-cyan-400 bg-cyan-500/18 text-cyan-200'
-                  : 'border-sky-400/50 text-sky-300'
+              type="button"
+              onClick={onTogglePause}
+              title={snapshot.paused ? 'เล่นต่อ (Space)' : 'หยุดชั่วคราว (Space)'}
+              className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-xs border transition-colors ${
+                snapshot.paused
+                  ? 'border-amber-300 bg-amber-400/25 text-amber-200'
+                  : 'border-sky-400/45 bg-[#0c2240] text-sky-100 hover:border-sky-300 hover:bg-sky-500/25'
               }`}
-              title="เปิดผังวิจัยเทคโนโลยี 25 สาย (กด T)"
             >
-              <Cpu className="h-3.5 w-3.5" />
-              {snapshot.activeResearch
-                ? `วิจัย ${Math.round(((snapshot.activeResearch.totalTime - snapshot.activeResearch.remainingTime) / Math.max(0.1, snapshot.activeResearch.totalTime)) * 100)}% [T]`
-                : 'ผังวิจัย [T]'}
+              {snapshot.paused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
             </button>
-          )}
-          <button
-            onClick={() => onOpenUnitProfile(selectedUnits[0]?.classId)}
-            className="nw-btn flex cursor-pointer items-center gap-1 rounded-xs border-[#00F0FF]/50 px-2.5 py-1 text-xs font-semibold whitespace-nowrap text-[#00F0FF]"
-            title="เปิดระบบโปรไฟล์ยูนิตและเสียงพากย์ไทย (กด U)"
-          >
-            <UserSquare2 className="h-3.5 w-3.5" />
-            โปรไฟล์ [U]
-          </button>
-          <button
-            onClick={onOpenUnitGenerator}
-            className="nw-btn hidden cursor-pointer items-center gap-1 rounded-xs px-2.5 py-1 text-xs font-medium whitespace-nowrap text-slate-100 2xl:flex"
-            title="สตูดิโอสร้างยูนิต 3D"
-          >
-            <Layers className="h-3.5 w-3.5 text-[#00F0FF]" />
-            3D
-          </button>
-          {onNextRandomMusic && (
+
             <button
-              onClick={onNextRandomMusic}
-              className="nw-btn flex cursor-pointer items-center gap-1 rounded-xs px-2 py-1 text-xs font-medium whitespace-nowrap text-[#00F0FF]"
-              title={
-                currentMusicTitle
-                  ? `กำลังเล่น: ${currentMusicTitle} (คลิกเพื่อสุ่มเพลงสงครามถัดไป)`
-                  : 'สุ่มเปลี่ยนเพลงสงคราม'
-              }
+              type="button"
+              onClick={() => onSetGameSpeed?.(1)}
+              title="ความเร็วปกติ 1x"
+              className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-xs border transition-colors ${
+                !snapshot.paused && gameSpeed <= 1.1
+                  ? 'border-cyan-300 bg-cyan-500/35 text-white shadow-[0_0_12px_rgba(34,211,238,0.45)]'
+                  : 'border-sky-400/35 bg-[#0c2240] text-sky-200 hover:border-sky-300'
+              }`}
             >
-              <Shuffle className="h-3.5 w-3.5" />
-              สุ่มเพลง
+              <Play className="h-4 w-4" />
             </button>
-          )}
-          <button
-            onClick={onOpenSettings}
-            className="nw-btn cursor-pointer rounded-xs p-1.5 text-slate-200"
-            title="ตั้งค่าเกม"
-          >
-            <Settings className="h-3.5 w-3.5" />
-          </button>
-          <button
-            onClick={onTogglePause}
-            className={`nw-btn cursor-pointer rounded-xs p-1.5 ${
-              snapshot.paused ? 'border-[#FFC247] text-[#FFC247]' : 'text-slate-200'
-            }`}
-            title={snapshot.paused ? 'เล่นต่อ' : 'พักเกม'}
-          >
-            {snapshot.paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
-          </button>
-          <button
-            onClick={onToggleMute}
-            className="nw-btn cursor-pointer rounded-xs p-1.5 text-slate-200"
-            title={muted ? 'เปิดเสียง' : 'ปิดเสียง'}
-          >
-            {muted ? (
-              <VolumeX className="h-3.5 w-3.5 text-[#FF425A]" />
-            ) : (
-              <Volume2 className="h-3.5 w-3.5 text-[#43E68B]" />
+
+            <button
+              type="button"
+              onClick={() => onSetGameSpeed?.(2)}
+              title="เร่งความเร็ว 2x"
+              className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-xs border transition-colors ${
+                !snapshot.paused && gameSpeed > 1.1 && gameSpeed <= 2.2
+                  ? 'border-cyan-300 bg-cyan-500/35 text-white shadow-[0_0_12px_rgba(34,211,238,0.45)]'
+                  : 'border-sky-400/35 bg-[#0c2240] text-sky-200 hover:border-sky-300'
+              }`}
+            >
+              <FastForward className="h-4 w-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onSetGameSpeed?.(3)}
+              title="เร่งความเร็วสูงสุด 3x"
+              className={`flex h-8 px-1.5 cursor-pointer items-center justify-center rounded-xs border font-display text-xs font-black transition-colors ${
+                !snapshot.paused && gameSpeed > 2.2
+                  ? 'border-cyan-300 bg-cyan-500/35 text-white shadow-[0_0_12px_rgba(34,211,238,0.45)]'
+                  : 'border-sky-400/35 bg-[#0c2240] text-sky-200 hover:border-sky-300'
+              }`}
+            >
+              3×
+            </button>
+
+            <div className="mx-1 h-5 w-px bg-sky-300/25" />
+
+            {/* Compact System Utility Icons */}
+            {onOpenTechTree && (
+              <button
+                type="button"
+                onClick={onOpenTechTree}
+                title="ผังวิจัยเทคโนโลยี 29 สาย (Tier 1–4) [T]"
+                className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-xs border border-sky-400/35 bg-[#0a1c33] text-cyan-300 hover:border-cyan-300 hover:text-white"
+              >
+                <Cpu className="h-4 w-4" />
+              </button>
             )}
-          </button>
-          {onReturnToMenu && (
+            {onOpenChronicle && (
+              <button
+                type="button"
+                onClick={onOpenChronicle}
+                title="พงศาวดารโลก: มหาสงครามแห่งเอกภพที่แตกสลาย (60 บท)"
+                className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-xs border border-amber-400/40 bg-[#141720] text-amber-200 hover:border-amber-300 hover:text-white"
+              >
+                <BookOpen className="h-4 w-4" />
+              </button>
+            )}
+            {onOpenMedals && (
+              <button
+                type="button"
+                onClick={onOpenMedals}
+                title={`ทำเนียบ 50 เหรียญตราเกียรติยศ (${unlockedMedalCount ?? 0}/${totalMedalCount ?? 50})`}
+                className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-xs border border-amber-400/45 bg-[#1b1608] text-amber-300 hover:border-amber-300"
+              >
+                <Trophy className="h-4 w-4" />
+              </button>
+            )}
+            {onOpenAiDashboard && (
+              <button
+                type="button"
+                onClick={onOpenAiDashboard}
+                title="Hybrid Supreme AI Commander · แผงบัญชาการ AI และระบบเรียนรู้ถาวร"
+                className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-xs border border-cyan-400/50 bg-[#081b2d] text-cyan-300 hover:border-cyan-300 hover:text-white"
+              >
+                <Brain className="h-4 w-4" />
+              </button>
+            )}
             <button
-              onClick={onReturnToMenu}
-              className="nw-chamfer-sm ml-0.5 flex cursor-pointer items-center gap-1 border border-[#FF425A]/70 bg-[#2a0f18] px-2.5 py-1 text-xs font-bold whitespace-nowrap text-[#FF8A9A] transition-colors hover:border-[#FF425A] hover:bg-[#3f1422] hover:text-white"
-              title="ออกจากการรบกลับไปหน้าหลัก"
+              type="button"
+              onClick={() => onOpenUnitProfile(selectedUnits[0]?.classId)}
+              title="คลังโปรไฟล์ยูนิต [U]"
+              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-xs border border-sky-400/35 bg-[#0a1c33] text-sky-200 hover:border-cyan-300"
             >
-              <LogOut className="h-3.5 w-3.5" />
-              ออกหน้าหลัก
+              <UserSquare2 className="h-4 w-4" />
             </button>
-          )}
+            <button
+              type="button"
+              onClick={onOpenUnitGenerator}
+              title="สตูดิโอสร้างยูนิต 3D"
+              className="hidden h-8 w-8 cursor-pointer items-center justify-center rounded-xs border border-sky-400/35 bg-[#0a1c33] text-sky-200 hover:border-cyan-300 xl:flex"
+            >
+              <Layers className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={onToggleMute}
+              title={muted ? 'เปิดเสียง' : 'ปิดเสียง'}
+              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-xs border border-sky-400/35 bg-[#0a1c33] text-slate-200 hover:border-cyan-300"
+            >
+              {muted ? (
+                <VolumeX className="h-4 w-4 text-rose-400" />
+              ) : (
+                <Volume2 className="h-4 w-4 text-emerald-300" />
+              )}
+            </button>
+            {onToggleSubtitles && (
+              <button
+                type="button"
+                onClick={onToggleSubtitles}
+                title={subtitlesEnabled ? 'ปิดกรอบซับไตเติลสื่อสาร' : 'เปิดกรอบซับไตเติลสื่อสาร'}
+                className={`flex h-8 cursor-pointer items-center justify-center rounded-xs border px-2 font-mono text-[11px] font-black transition-colors ${
+                  subtitlesEnabled
+                    ? 'border-cyan-300 bg-cyan-500/30 text-white shadow-[0_0_10px_rgba(34,211,238,0.4)]'
+                    : 'border-sky-400/35 bg-[#0a1c33] text-slate-300 hover:border-cyan-300 hover:text-white'
+                }`}
+              >
+                CC
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              title={currentMusicTitle ? `ตั้งค่า · เพลง: ${currentMusicTitle}` : 'ตั้งค่าเกม'}
+              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-xs border border-sky-400/35 bg-[#0a1c33] text-slate-200 hover:border-cyan-300"
+            >
+              <Settings className="h-4 w-4" />
+            </button>
+            {onReturnToMenu && (
+              <button
+                type="button"
+                onClick={onReturnToMenu}
+                title="ออกกลับเมนูหลัก"
+                className="flex h-8 cursor-pointer items-center gap-1 rounded-xs border border-rose-500/65 bg-rose-950/80 px-2 text-xs font-bold whitespace-nowrap text-rose-200 hover:border-rose-400 hover:bg-rose-900/90 hover:text-white"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                เมนู
+              </button>
+            )}
+          </div>
         </div>
       </header>
 
       {/* ═══════════════════════════════════════════════════════════════════════ */}
-      {/* MIDDLE REGION: 3D BATTLEFIELD + RIGHT COMMAND SIDEBAR (TOP-RIGHT MAP + ALWAYS-VISIBLE BUILD) */}
+      {/* 01B – LEFT EDGE: RED ALERT–STYLE VERTICAL POWER / ELECTRICITY BAR       */}
       {/* ═══════════════════════════════════════════════════════════════════════ */}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* 02 – BATTLEFIELD VIEW */}
-        <main className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
-          {children}
+      <RedAlertPowerBar
+        factionId={playerTeam.factionId}
+        energyProduced={econ.energyProduced}
+        energyConsumed={econ.energyConsumed}
+        lowPower={econ.lowPower}
+        powerGrid={econ.powerGrid}
+        isPlacingPower={placementMode === BuildingTypeId.PowerReactor}
+        onQuickBuildPower={() => {
+          setDrawerTab('build');
+          setDrawerOpen(true);
+          onStartPlacement(
+            placementMode === BuildingTypeId.PowerReactor ? null : BuildingTypeId.PowerReactor,
+          );
+        }}
+      />
 
-          {/* MISSION OBJECTIVE PANEL (Top-Left, Collapsible) */}
-          <section className="nw-module nw-anim-slide absolute top-2.5 left-2.5 z-20 w-[264px] rounded-xs">
-            <button
-              onClick={() => setObjectivesOpen((v) => !v)}
-              className="flex w-full cursor-pointer items-center justify-between border-b border-[#35BFFF]/25 bg-[#132438] px-3 py-1.5 text-left"
+      {/* ═══════════════════════════════════════════════════════════════════════ */}
+      {/* 02 – LEFT PANEL: ภารกิจหลัก และ ภารกิจรอง (PRIMARY & SECONDARY MISSIONS) */}
+      {/* ═══════════════════════════════════════════════════════════════════════ */}
+      <motion.aside
+        initial={{ opacity: 0, x: -24 }}
+        animate={{ opacity: 1, x: 0 }}
+        transition={{ duration: 0.24, ease: SIDEBAR_EASE }}
+        className="nw-hud-mission-panel pointer-events-auto absolute top-[72px] left-[86px] z-20 w-[306px] overflow-hidden rounded-xs"
+      >
+        <FactionCornerSvg
+          motif={factionTheme.techMotif}
+          accentHex={factionTheme.accentHex}
+          secondaryHex={factionTheme.secondaryHex}
+          size="sm"
+        />
+        <button
+          type="button"
+          onClick={() => setObjectivesOpen((v) => !v)}
+          className="flex w-full cursor-pointer items-center justify-between border-b border-white/15 px-3.5 py-2 text-left transition-colors hover:bg-white/[0.04]"
+        >
+          <span
+            className="font-display text-base font-extrabold tracking-wide"
+            style={{ color: factionTheme.accentHex }}
+          >
+            ภารกิจหลัก
+          </span>
+          <motion.span
+            animate={{ rotate: objectivesOpen ? 0 : 180 }}
+            transition={{ duration: 0.18, ease: SIDEBAR_EASE }}
+            className="inline-flex"
+          >
+            <ChevronUp className="h-4 w-4" style={{ color: factionTheme.secondaryHex }} />
+          </motion.span>
+        </button>
+
+        <AnimatePresence initial={false}>
+          {objectivesOpen && (
+            <motion.div
+              key="objectives-body"
+              initial={{ opacity: 0, y: -8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.18, ease: SIDEBAR_EASE }}
+              className="space-y-3 px-3.5 py-3 text-sm"
             >
-              <span className="font-display text-xs font-bold tracking-wider text-[#35BFFF]">
-                ภารกิจสมรภูมิ · OBJECTIVES
-              </span>
-              {objectivesOpen ? (
-                <ChevronUp className="h-3.5 w-3.5 text-slate-300" />
-              ) : (
-                <ChevronDown className="h-4 w-4 text-slate-300" />
-              )}
-            </button>
-            {objectivesOpen && (
-              <div className="space-y-2 p-3 text-sm">
-                {(() => {
-                  const mission = getCampaignMission(snapshot.config.campaignMissionId);
-                  if (!mission) return null;
-                  return (
-                    <div className="mb-1 rounded-xs border border-[#FFC247]/40 bg-[#FFC247]/10 px-2 py-1.5">
-                      <div className="font-display text-[11px] font-bold tracking-wider text-[#FFC247]">
-                        CAMPAIGN · {mission.code}
-                      </div>
-                      <div className="text-xs font-bold text-white">{mission.titleTh}</div>
-                    </div>
-                  );
-                })()}
+            {(() => {
+              const mission = getCampaignMission(snapshot.config.campaignMissionId);
+              if (!mission) return null;
+              return (
+                <div className="border-b border-amber-400/30 pb-2">
+                  <div className="font-display text-xs font-extrabold tracking-wider text-amber-300">
+                    CAMPAIGN · {mission.code}
+                  </div>
+                  <div className="text-sm font-extrabold text-white">{mission.titleTh}</div>
+                </div>
+              );
+            })()}
+
+            {/* Primary Objectives */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-2 text-sm font-bold text-white">
+                  <span
+                    className={`inline-block h-2.5 w-2.5 shrink-0 rotate-45 border ${
+                      defeatedEnemies >= totalEnemyCount
+                        ? 'border-emerald-300 bg-emerald-400'
+                        : 'border-amber-300 bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.85)]'
+                    }`}
+                  />
+                  ยึดฐานศัตรูให้ได้
+                </span>
+                <span className="font-display text-sm font-black text-amber-300 tabular-nums">
+                  {defeatedEnemies}/{totalEnemyCount}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-2 text-sm font-semibold text-slate-100">
+                  <span
+                    className={`inline-block h-2.5 w-2.5 shrink-0 rotate-45 border ${
+                      commandCore && commandCore.hp / Math.max(1, commandCore.maxHp) > 0.35
+                        ? 'border-sky-300 bg-sky-400/35'
+                        : 'border-rose-400 bg-rose-500'
+                    }`}
+                  />
+                  ปกป้องฐานของเรา
+                </span>
+                <span className="font-display text-sm font-black text-emerald-300 tabular-nums">
+                  {commandCore
+                    ? `${Math.round((commandCore.hp / Math.max(1, commandCore.maxHp)) * 100)}%`
+                    : '—'}
+                </span>
+              </div>
+            </div>
+
+            {/* Secondary Objectives */}
+            <div className="border-t border-sky-400/20 pt-2.5">
+              <div className="mb-2 font-display text-sm font-extrabold tracking-wide text-sky-300">
+                ภารกิจรอง
+              </div>
+              <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-2 text-slate-100">
-                    <Crosshair className="h-4 w-4 shrink-0 text-[#FF425A]" />
-                    ทำลายฐานบัญชาการศัตรู
+                  <span className="flex items-center gap-2 text-sm text-slate-100">
+                    <span
+                      className={`inline-block h-2.5 w-2.5 shrink-0 rotate-45 border ${
+                        totalStockpile >= resourceGoalTarget
+                          ? 'border-emerald-300 bg-emerald-400'
+                          : 'border-sky-300/75 bg-transparent'
+                      }`}
+                    />
+                    สะสมทรัพยากรครบ 20,000
                   </span>
-                  <span className="font-display text-sm font-bold text-[#FFC247] tabular-nums">
-                    {totalEnemyCount - aliveEnemyCount}/{totalEnemyCount}
+                  <span className="font-display text-sm font-black text-cyan-300 tabular-nums">
+                    {Math.min(100, Math.round((totalStockpile / resourceGoalTarget) * 100))}%
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-2 text-slate-100">
-                    <CheckCircle2
-                      className={`h-4 w-4 shrink-0 ${
-                        snapshot.stats.unitsProduced >= 5 ? 'text-[#43E68B]' : 'text-[#526174]'
+                  <span className="flex items-center gap-2 text-sm text-slate-100">
+                    <span
+                      className={`inline-block h-2.5 w-2.5 shrink-0 rotate-45 border ${
+                        snapshot.stats.unitsProduced >= 5
+                          ? 'border-emerald-300 bg-emerald-400'
+                          : 'border-sky-300/75 bg-transparent'
                       }`}
                     />
-                    ผลิตกองทัพเสริมกำลัง
+                    เสริมกำลังกองทัพ
                   </span>
-                  <span className="font-display text-sm font-bold text-[#43E68B] tabular-nums">
+                  <span className="font-display text-sm font-black text-emerald-300 tabular-nums">
                     {snapshot.stats.unitsProduced}/5
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-2 text-slate-100">
-                    <CheckCircle2
-                      className={`h-4 w-4 shrink-0 ${
-                        snapshot.completedTechs.length > 0 ? 'text-[#43E68B]' : 'text-[#526174]'
+                  <span className="flex items-center gap-2 text-sm text-slate-100">
+                    <span
+                      className={`inline-block h-2.5 w-2.5 shrink-0 rotate-45 border ${
+                        snapshot.completedTechs.length >= 3
+                          ? 'border-emerald-300 bg-emerald-400'
+                          : 'border-sky-300/75 bg-transparent'
                       }`}
                     />
                     วิจัยเทคโนโลยีขั้นสูง
                   </span>
-                  <span className="font-display text-sm font-bold text-[#00F0FF] tabular-nums">
+                  <span className="font-display text-sm font-black text-purple-300 tabular-nums">
                     {snapshot.completedTechs.length}/3
                   </span>
                 </div>
               </div>
+            </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </motion.aside>
+
+      {/* ═══════════════════════════════════════════════════════════════════════ */}
+      {/* TOP-CENTER STATUS BANNER & ACTIVE COMMAND MODE BAR                      */}
+      {/* ═══════════════════════════════════════════════════════════════════════ */}
+      <div className="pointer-events-none absolute top-[62px] left-1/2 z-20 flex max-w-[560px] -translate-x-1/2 flex-col items-center gap-1.5 text-center">
+        {snapshot.statusBanner && (
+          <div className="nw-anim-slide rounded-xs border border-cyan-400/50 bg-[#051122]/88 px-5 py-1 text-sm font-bold tracking-wide text-cyan-200 shadow-xl">
+            {snapshot.statusBanner}
+          </div>
+        )}
+
+        {activeModeBanner && (
+          <div className="nw-hud-bevel-frame nw-anim-slide pointer-events-auto flex items-center gap-2 rounded-xs px-3.5 py-1.5 text-xs font-bold">
+            <span className="text-amber-300">
+              {placementMode
+                ? BUILDING_TEMPLATES[placementMode].isWall
+                  ? 'โหมดสร้างกำแพง: คลิกซ้ายลากเป็นแนว (กด Shift ค้างเพื่อวางต่อเนื่อง)'
+                  : `โหมดก่อสร้าง: ${BUILDING_TEMPLATES[placementMode].shortName} — คลิกซ้ายบนสนามรบเพื่อวาง`
+                : superweaponMode
+                  ? `โหมดยิงนิวเคลียร์: ${nuclearSpec.nameTh} — คลิกเลือกพิกัดเป้าหมาย`
+                  : radarTargetMode
+                    ? 'โหมดสแกนเรดาร์ [C] — คลิกเลือกพิกัดบนสนามรบเพื่อเปิดหมอกสงครามชั่วคราว'
+                    : activeAbilityTargetId && TACTICAL_ABILITY_MAP[activeAbilityTargetId]
+                      ? `โหมดสกิล: ${TACTICAL_ABILITY_MAP[activeAbilityTargetId].nameTh} — คลิกเลือกพิกัดบนแผนที่`
+                      : repairMode
+                        ? 'โหมดซ่อมแซม — คลิกสิ่งปลูกสร้างหรือยานเกราะที่เสียหาย'
+                        : pingMode
+                          ? 'โหมด Ping เรดาร์ — คลิกบนแผนที่มุมขวาบน'
+                          : 'โหมดบุกโจมตี [A] — คลิกเป้าหมายหรือจุดบุกบนสนามรบ'}
+            </span>
+            {placementMode && (
+              <button
+                type="button"
+                onClick={onRotatePlacement}
+                className="nw-btn flex cursor-pointer items-center gap-1 rounded-xs px-2 py-0.5 text-xs text-cyan-300"
+              >
+                <RotateCw className="h-3.5 w-3.5" />
+                หมุน [R]
+              </button>
             )}
-          </section>
-
-          {/* ON-SCREEN FLOATING NOTIFICATIONS (Top-Center, Auto-Fading — No Persistent Log Box) */}
-          {(snapshot.statusBanner || battleAlerts.length > 0) && (
-            <div className="pointer-events-none absolute top-3 left-1/2 z-20 flex max-w-[580px] -translate-x-1/2 flex-col items-center gap-1.5 px-3 text-center">
-              {snapshot.statusBanner && (
-                <div className="nw-anim-slide rounded-xs bg-[#060f1c]/82 px-5 py-1.5 text-base font-bold tracking-wide text-[#00F0FF] shadow-[0_4px_20px_rgba(0,0,0,0.65)] [text-shadow:0_1px_8px_rgba(0,240,255,0.45)]">
-                  {snapshot.statusBanner}
-                </div>
-              )}
-              {battleAlerts.slice(0, 2).map((alert) => {
-                const isDanger = alert.severity === 'danger';
-                const hasCoords = alert.col !== undefined && alert.row !== undefined;
-                const accent =
-                  alert.severity === 'danger'
-                    ? '#FF425A'
-                    : alert.severity === 'ping'
-                      ? '#FFC247'
-                      : alert.severity === 'success'
-                        ? '#43E68B'
-                        : '#35BFFF';
-                return (
-                  <button
-                    key={alert.id}
-                    type="button"
-                    onClick={() => {
-                      if (hasCoords) {
-                        onNavigateTile(alert.col!, alert.row!);
-                      }
-                      onDismissAlert(alert.id);
-                    }}
-                    title={hasCoords ? 'คลิกเพื่อเลื่อนกล้องไปยังตำแหน่งเหตุการณ์' : undefined}
-                    className={`nw-anim-slide pointer-events-auto flex items-center gap-2 rounded-xs bg-[#060f1c]/82 px-4 py-1.5 text-sm font-bold shadow-[0_4px_20px_rgba(0,0,0,0.65)] transition-opacity hover:bg-[#0d1d33]/92 ${
-                      hasCoords ? 'cursor-pointer' : 'cursor-default'
-                    } ${isDanger ? 'nw-anim-alert' : ''}`}
-                  >
-                    {isDanger && <AlertTriangle className="h-4 w-4 shrink-0 text-[#FF425A]" />}
-                    <span style={{ color: accent }}>{alert.title}</span>
-                    {alert.detail && (
-                      <>
-                        <span className="text-slate-500">·</span>
-                        <span className="font-medium text-slate-100">{alert.detail}</span>
-                      </>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {/* Hovered 3D Nuclear Crystal Field Deposit Readout */}
-          {hoveredCrystalInfo && (
-            <div className="pointer-events-none absolute top-3 right-3 z-20 w-[236px] rounded-xs border border-[#43E68B]/65 bg-[#06131c]/95 p-2.5 shadow-xl">
-              <div className="flex items-center justify-between gap-2">
-                <span className="flex items-center gap-1.5 text-xs font-bold text-[#43E68B]">
-                  <Gem className="h-3.5 w-3.5" />
-                  แหล่งแร่ Nuclear Crystal
-                </span>
-                <span className="font-mono text-[10px] text-slate-400">
-                  ({hoveredCrystalInfo.col}, {hoveredCrystalInfo.row})
-                </span>
-              </div>
-              <div className="mt-1.5 flex items-baseline justify-between text-xs">
-                <span className="text-slate-300">ปริมาณผลึกคงเหลือ</span>
-                <span className="font-display text-sm font-bold text-[#43E68B] tabular-nums">
-                  {hoveredCrystalInfo.remaining.toLocaleString()} / {hoveredCrystalInfo.max.toLocaleString()}
-                </span>
-              </div>
-              <div className="mt-1 h-2 w-full overflow-hidden rounded-xs border border-[#43E68B]/35 bg-[#030b12]">
-                <div
-                  className="h-full bg-gradient-to-r from-[#22c55e] to-[#43E68B]"
-                  style={{ width: `${hoveredCrystalInfo.pct}%` }}
-                />
-              </div>
-            </div>
-          )}
-
-          {/* FACTION NUCLEAR WEAPON & SPECIAL ABILITY / MAP CONTROL COMMAND DOCK (Bottom-Left) */}
-          <section
-            className="absolute bottom-2.5 left-2.5 z-20 flex max-w-[calc(100%-340px)] flex-wrap items-center gap-1.5 rounded-xs border p-1.5 shadow-2xl"
-            style={{
-              background: factionTheme.dockBg,
-              borderColor: factionTheme.borderHex,
-              boxShadow: factionTheme.glowShadow,
-            }}
-          >
-            {/* Faction-Unique Nuclear Weapon Button */}
             <button
               type="button"
               onClick={() => {
-                if (!nuclearReadyToFire) {
-                  triggerErrorFlash('nuke_dock');
-                  return;
-                }
-                onActivateSuperweapon();
+                if (placementMode) onStartPlacement(null);
+                if (superweaponMode) onActivateSuperweapon();
+                if (radarTargetMode) onTriggerSuperWeapon?.('radar');
+                if (activeAbilityTargetId) onActivateAbility?.(null);
+                if (repairMode) onToggleRepairMode();
+                if (attackMoveMode) onToggleAttackMove();
+                if (pingMode) setPingMode(false);
               }}
-              onMouseEnter={() =>
-                setHoveredTip({
-                  title: nuclearSpec.nameTh,
-                  hotkey: 'I',
-                  description: `${nuclearSpec.descriptionTh} (ชาร์จ ${Math.round(snapshot.superweaponCharge * 100)}%)`,
-                  quantumCoreCost: nuclearSpec.quantumCoreCost,
-                  crystalCost: nuclearSpec.nuclearCrystalCost,
-                  requirement: !snapshot.superweaponReady
-                    ? `ต้องสร้าง ${BUILDING_TEMPLATES[nuclearSpec.buildingTypeId].shortName} และรอชาร์จครบ 100%`
-                    : !canAffordNuclear
-                      ? `ต้องการ Quantum Core ${nuclearSpec.quantumCoreCost} + Nuclear Crystal ${nuclearSpec.nuclearCrystalCost}`
-                      : undefined,
-                })
-              }
-              onMouseLeave={() => setHoveredTip(null)}
-              className={`relative flex cursor-pointer items-center gap-1.5 rounded-xs border px-2.5 py-1.5 text-left transition-colors ${
-                superweaponMode
-                  ? 'border-[#FFC247] bg-[#FFC247]/25 text-white'
-                  : nuclearReadyToFire
-                    ? 'border-[#FF425A] bg-[#FF425A]/20 text-white hover:bg-[#FF425A]/30'
-                    : 'border-white/15 bg-black/45 text-slate-300 opacity-75'
-              } ${errorFlashKey === 'nuke_dock' ? 'nw-anim-error' : ''}`}
+              className="flex cursor-pointer items-center gap-1 rounded-xs border border-rose-500/75 bg-rose-500/20 px-2 py-0.5 text-xs text-rose-200 hover:bg-rose-500/35"
             >
-              <Flame
-                className="h-4 w-4 shrink-0"
-                style={{ color: nuclearReadyToFire ? nuclearSpec.accentHex : '#94a3b8' }}
-              />
-              <div className="leading-tight">
-                <div className="flex items-center gap-1 text-[11px] font-bold">
-                  <span>นิวเคลียร์</span>
-                  <span className="font-display text-[11px] tabular-nums" style={{ color: nuclearSpec.accentHex }}>
-                    {Math.round(snapshot.superweaponCharge * 100)}%
-                  </span>
-                </div>
-                <div className="font-mono text-[9px] text-slate-300 tabular-nums">
-                  {nuclearSpec.quantumCoreCost}QC · {nuclearSpec.nuclearCrystalCost}◈
-                </div>
-              </div>
+              <X className="h-3.5 w-3.5" />
+              ยกเลิก
             </button>
-
-            <div className="h-7 w-px bg-white/15" />
-
-            {/* Faction Special Abilities (F1/F2) + Map Control Active Abilities (F3-F6) */}
-            {snapshot.tacticalAbilities.map((ab) => {
-              const spec = TACTICAL_ABILITY_MAP[ab.abilityId];
-              if (!spec) return null;
-              const isTargeting = activeAbilityTargetId === ab.abilityId;
-              const ready = ab.unlocked && ab.cooldownRemaining <= 0.05 && ab.canAfford;
-              const isMapCtrl = spec.kind === 'map_control';
-              return (
-                <button
-                  key={ab.abilityId}
-                  type="button"
-                  onClick={() => {
-                    if (!onActivateAbility) return;
-                    if (!ab.unlocked || ab.cooldownRemaining > 0.05 || !ab.canAfford) {
-                      triggerErrorFlash(ab.abilityId);
-                      return;
-                    }
-                    onActivateAbility(isTargeting ? null : ab.abilityId);
-                  }}
-                  onMouseEnter={() =>
-                    setHoveredTip({
-                      title: `${spec.nameTh}${ab.upgradeLevel > 1 ? ` (Lv.${ab.upgradeLevel})` : ''}`,
-                      hotkey: spec.hotkey,
-                      description: spec.descriptionTh,
-                      quantumCoreCost: spec.quantumCoreCost,
-                      crystalCost: spec.nuclearCrystalCost,
-                      requirement: !ab.unlocked
-                        ? `ต้องสร้าง: ${BUILDING_TEMPLATES[spec.requiredBuilding].shortName}`
-                        : ab.cooldownRemaining > 0.05
-                          ? `คูลดาวน์คงเหลือ ${Math.ceil(ab.cooldownRemaining)} วินาที`
-                          : !ab.canAfford
-                            ? `ต้องการ ${spec.quantumCoreCost} Quantum Core` +
-                              (spec.nuclearCrystalCost > 0 ? ` + ${spec.nuclearCrystalCost} Nuclear Crystal` : '')
-                            : undefined,
-                    })
-                  }
-                  onMouseLeave={() => setHoveredTip(null)}
-                  className={`relative flex cursor-pointer items-center gap-1.5 rounded-xs border px-2 py-1.5 text-left transition-colors ${
-                    isTargeting
-                      ? 'border-[#FFC247] bg-[#FFC247]/25 text-white'
-                      : ready
-                        ? 'border-white/30 bg-black/50 text-white hover:border-white/60'
-                        : 'border-white/10 bg-black/35 text-slate-400 opacity-60'
-                  } ${errorFlashKey === ab.abilityId ? 'nw-anim-error' : ''}`}
-                  style={ready && !isTargeting ? { borderColor: `${spec.accentHex}88` } : undefined}
-                >
-                  {isMapCtrl ? (
-                    <Radar className="h-3.5 w-3.5 shrink-0" style={{ color: spec.accentHex }} />
-                  ) : (
-                    <Sparkles className="h-3.5 w-3.5 shrink-0" style={{ color: spec.accentHex }} />
-                  )}
-                  <div className="leading-tight">
-                    <div className="flex items-center gap-1 text-[11px] font-bold whitespace-nowrap">
-                      <span>{spec.shortNameTh}</span>
-                      {spec.hotkey && (
-                        <span className="rounded-xs bg-white/10 px-1 font-mono text-[9px] text-slate-200">
-                          {spec.hotkey}
-                        </span>
-                      )}
-                    </div>
-                    <div className="font-mono text-[9px] tabular-nums">
-                      {!ab.unlocked ? (
-                        <span className="text-slate-400">
-                          ล็อก · {BUILDING_TEMPLATES[spec.requiredBuilding].shortName.slice(0, 10)}
-                        </span>
-                      ) : ab.cooldownRemaining > 0.05 ? (
-                        <span className="text-[#FFC247]">คูลดาวน์ {Math.ceil(ab.cooldownRemaining)}s</span>
-                      ) : (
-                        <span className="text-slate-300">
-                          {spec.quantumCoreCost}QC{spec.nuclearCrystalCost > 0 ? ` · ${spec.nuclearCrystalCost}◈` : ''}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </button>
-              );
-            })}
-          </section>
-
-          {/* Live Thai Voice Acting Subtitle Banner (Zero backdrop-blur over WebGL) */}
-          {showSubtitles && activeSubtitle && (
-            <div
-              key={activeSubtitle.key}
-              className={`pointer-events-none absolute left-1/2 z-20 max-w-[min(92%,640px)] -translate-x-1/2 rounded-xs border bg-[#050c17]/94 px-4 py-2 shadow-[0_8px_28px_rgba(0,0,0,0.72)] ${
-                placementMode ||
-                superweaponMode ||
-                activeAbilityTargetId ||
-                repairMode ||
-                attackMoveMode ||
-                pingMode
-                  ? 'bottom-[118px]'
-                  : 'bottom-[68px]'
-              }`}
-              style={{ borderColor: `${activeSubtitle.accentHex}88` }}
-            >
-              <div className="flex items-center gap-2 text-xs font-bold">
-                <span style={{ color: activeSubtitle.accentHex }}>
-                  {activeSubtitle.speakerNameTh}
-                </span>
-                <span className="text-slate-500">·</span>
-                <span className="text-slate-300">{activeSubtitle.archetypeLabelTh}</span>
-              </div>
-              <div className="mt-0.5 text-sm font-semibold leading-snug text-white sm:text-[15px]">
-                &ldquo;{activeSubtitle.line}&rdquo;
-              </div>
-            </div>
-          )}
-
-          {/* Active Tactical Cursor Mode Banner */}
-          {(placementMode || superweaponMode || activeAbilityTargetId || repairMode || attackMoveMode || pingMode) && (
-            <div className="nw-anim-slide absolute bottom-16 left-1/2 z-20 flex -translate-x-1/2 items-center gap-3 rounded-xs border border-[#FFC247]/70 bg-[#08121F] px-5 py-2 text-sm font-semibold text-[#FFC247] shadow-xl">
-              <span>
-                {placementMode
-                  ? BUILDING_TEMPLATES[placementMode].isWall
-                    ? `โหมดสร้างกำแพง: คลิกซ้ายค้างแล้วลากยาวเป็นแนว (กด Shift ค้างเพื่อวางต่อเนื่อง)`
-                    : `โหมดก่อสร้าง: ${BUILDING_TEMPLATES[placementMode].shortName} — คลิกซ้ายบนแผนที่เพื่อวาง`
-                  : superweaponMode
-                    ? `โหมดยิงนิวเคลียร์: ${nuclearSpec.nameTh} — คลิกซ้ายเลือกพิกัดเป้าหมาย`
-                    : activeAbilityTargetId && TACTICAL_ABILITY_MAP[activeAbilityTargetId]
-                      ? `โหมดสกิลยุทธวิธี: ${TACTICAL_ABILITY_MAP[activeAbilityTargetId].nameTh} — คลิกซ้ายบนแผนที่เพื่อใช้งาน`
-                      : repairMode
-                        ? 'โหมดซ่อมแซม — คลิกที่สิ่งปลูกสร้างหรือยานเกราะที่เสียหาย'
-                        : pingMode
-                          ? 'โหมด Ping เรดาร์ — คลิกตำแหน่งบนแผนที่ขวาบนเพื่อแจ้งพิกัด'
-                          : 'โหมดโจมตี [A] — คลิกเป้าหมายหรือจุดบุกบนแผนที่'}
-              </span>
-              {placementMode && (
-                <button
-                  onClick={onRotatePlacement}
-                  className="nw-btn flex cursor-pointer items-center gap-1 rounded-xs px-2.5 py-1 text-sm text-[#00F0FF]"
-                >
-                  <RotateCw className="h-4 w-4" />
-                  หมุน [R]
-                </button>
-              )}
-              <button
-                onClick={() => {
-                  if (placementMode) onStartPlacement(null);
-                  if (superweaponMode) onActivateSuperweapon();
-                  if (activeAbilityTargetId) onActivateAbility?.(null);
-                  if (repairMode) onToggleRepairMode();
-                  if (attackMoveMode) onToggleAttackMove();
-                  if (pingMode) setPingMode(false);
-                }}
-                className="flex cursor-pointer items-center gap-1 rounded-xs border border-[#FF425A]/70 bg-[#FF425A]/15 px-2.5 py-1 text-sm text-[#FF425A] hover:bg-[#FF425A]/30"
-              >
-                <X className="h-4 w-4" />
-                ยกเลิก
-              </button>
-            </div>
-          )}
-
-          {/* Floating Tooltip docked cleanly at Bottom-Right of Battlefield */}
-          {hoveredTip && (
-            <div className="nw-module nw-anim-slide pointer-events-none absolute right-2.5 bottom-2.5 z-30 w-[312px] rounded-xs p-2.5 shadow-2xl">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-display text-base font-bold text-[#00F0FF]">
-                  {hoveredTip.title}
-                </span>
-                {hoveredTip.hotkey && (
-                  <span className="rounded-xs border border-[#35BFFF]/45 bg-[#132438] px-2 py-0.5 font-display text-xs font-bold text-[#35BFFF]">
-                    {hoveredTip.hotkey}
-                  </span>
-                )}
-              </div>
-              <p className="mt-1.5 text-sm leading-relaxed text-slate-200">{hoveredTip.description}</p>
-              {(hoveredTip.creditCost !== undefined ||
-                hoveredTip.dataCoreCost !== undefined ||
-                hoveredTip.quantumCoreCost !== undefined ||
-                hoveredTip.crystalCost !== undefined ||
-                hoveredTip.energyDelta !== undefined) && (
-                <div className="mt-2 flex flex-wrap items-center gap-3 border-t border-[#35BFFF]/20 pt-2 font-display text-sm font-bold tabular-nums">
-                  {hoveredTip.creditCost !== undefined && hoveredTip.creditCost > 0 && (
-                    <span className="text-[#FFC247]">₵ {hoveredTip.creditCost}</span>
-                  )}
-                  {hoveredTip.dataCoreCost !== undefined && hoveredTip.dataCoreCost > 0 && (
-                    <span className="text-[#38BDF8]">DC {hoveredTip.dataCoreCost}</span>
-                  )}
-                  {hoveredTip.quantumCoreCost !== undefined && hoveredTip.quantumCoreCost > 0 && (
-                    <span className="text-purple-300">QC {hoveredTip.quantumCoreCost}</span>
-                  )}
-                  {hoveredTip.crystalCost !== undefined && hoveredTip.crystalCost > 0 && (
-                    <span className="text-[#43E68B]">◈ {hoveredTip.crystalCost}</span>
-                  )}
-                  {hoveredTip.energyDelta !== undefined && hoveredTip.energyDelta !== 0 && (
-                    <span
-                      className={hoveredTip.energyDelta > 0 ? 'text-[#00F0FF]' : 'text-[#FF425A]'}
-                    >
-                      ⚡{' '}
-                      {hoveredTip.energyDelta > 0
-                        ? `+${hoveredTip.energyDelta}`
-                        : hoveredTip.energyDelta}
-                    </span>
-                  )}
-                </div>
-              )}
-              {hoveredTip.requirement && (
-                <div className="mt-1.5 text-xs font-semibold text-[#FF425A]">
-                  {hoveredTip.requirement}
-                </div>
-              )}
-            </div>
-          )}
-        </main>
-
-        {/* ═══════════════════════════════════════════════════════════════════════ */}
-        {/* CLASSIC RED ALERT 2 VERTICAL NEON POWER BAR (DOCKED TO SIDEBAR EDGE)    */}
-        {/* ═══════════════════════════════════════════════════════════════════════ */}
-        <Ra2NeonPowerBar
-          energyProduced={econ.energyProduced}
-          energyConsumed={econ.energyConsumed}
-          lowPower={econ.lowPower}
-          powerReactorCount={powerReactorCount}
-          previewEnergyDelta={hoveredTip?.energyDelta ?? 0}
-          onQuickBuildPowerReactor={() => {
-            setRightSubTab('build');
-            onStartPlacement(
-              placementMode === BuildingTypeId.PowerReactor ? null : BuildingTypeId.PowerReactor,
-            );
-          }}
-        />
-
-        {/* ═══════════════════════════════════════════════════════════════════════ */}
-        {/* RIGHT TACTICAL SIDEBAR: TOP-RIGHT MINIMAP + BUILD & UNIT/TANK TABS     */}
-        {/* ═══════════════════════════════════════════════════════════════════════ */}
-        <aside className="nw-console z-20 flex w-[318px] shrink-0 flex-col gap-1.5 border-l border-[#35BFFF]/35 p-1.5">
-          {/* TOP-RIGHT: 03 – MINIMAP */}
-          <section className="nw-module flex shrink-0 flex-col rounded-xs p-1.5">
-            <div className="mb-1 flex items-center justify-between gap-1">
-              <span className="font-display text-xs font-bold tracking-wider text-[#35BFFF]">
-                แผนที่ยุทธการ · RADAR
-              </span>
-              <div className="flex items-center gap-1">
-                <button
-                  onClick={() => setPingMode((v) => !v)}
-                  className={`nw-btn flex cursor-pointer items-center gap-1 rounded-xs px-2 py-0.5 text-xs font-semibold ${
-                    pingMode ? 'border-[#FFC247] text-[#FFC247]' : 'text-slate-200'
-                  }`}
-                  title="ส่งสัญญาณ Ping บนแผนที่ (หรือ Alt+คลิก)"
-                >
-                  <Radio className="h-3.5 w-3.5" />
-                  Ping
-                </button>
-                <button
-                  onClick={onSetRallyPoint}
-                  className="nw-btn flex cursor-pointer items-center gap-1 rounded-xs px-2 py-0.5 text-xs font-semibold text-[#43E68B]"
-                  title="ตั้งจุดรวมพลที่ตำแหน่งกล้องปัจจุบัน"
-                >
-                  <Flag className="h-3.5 w-3.5" />
-                  รวมพล
-                </button>
-                <button
-                  onClick={cycleMinimapSize}
-                  className="nw-btn flex cursor-pointer items-center gap-0.5 rounded-xs px-2 py-0.5 font-display text-xs font-bold text-[#00F0FF]"
-                  title="ปรับขนาดแผนที่ (S / M / L)"
-                >
-                  <Maximize2 className="h-3.5 w-3.5" />
-                  {mmDims.label}
-                </button>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-center">
-              <TacticalMinimap
-                map={map}
-                fogGrid={fogGrid}
-                fogVersion={snapshot.fogVersion}
-                units={snapshot.units}
-                buildings={snapshot.buildings}
-                teams={snapshot.teams}
-                viewport={viewport}
-                widthPx={mmDims.w}
-                heightPx={mmDims.h}
-                pingMode={pingMode}
-                markers={minimapMarkers}
-                onNavigateTile={onNavigateTile}
-                onPingTile={(col, row) => {
-                  onPingTile(col, row);
-                  setPingMode(false);
-                }}
-              />
-            </div>
-
-            {/* Strategic Intel & Latest Tactical Alert Strip */}
-            <div className="mt-1.5 flex items-center justify-between gap-2 border-t border-sky-400/20 pt-1 font-mono text-[10px]">
-              <span className="text-slate-300 tabular-nums">
-                ศัตรูเหลือ <strong className="text-rose-400">{aliveEnemyCount}/{totalEnemyCount}</strong>
-              </span>
-              <span className="text-slate-600">·</span>
-              <span className="text-slate-300 tabular-nums">
-                วิจัย <strong className="text-cyan-300">{snapshot.completedTechs.length}/25</strong>
-              </span>
-              <span className="text-slate-600">·</span>
-              {battleAlerts[0] && battleAlerts[0].col !== undefined ? (
-                <button
-                  type="button"
-                  onClick={() => onNavigateTile(battleAlerts[0].col!, battleAlerts[0].row!)}
-                  className="truncate font-bold text-amber-300 hover:underline"
-                  title="คลิกเพื่อเลื่อนกล้องไปยังแจ้งเตือนล่าสุด"
-                >
-                  แจ้งเตือน →
-                </button>
-              ) : (
-                <span className="text-emerald-300">เรดาร์ปกติ</span>
-              )}
-            </div>
-          </section>
-
-          {/* BELOW MINIMAP: BUILD + INFANTRY (TIER 1-5) + TANK/ARMY (3×6) + TECH TABS */}
-          <section className="nw-module flex min-h-0 flex-1 flex-col overflow-hidden rounded-xs">
-            <div className="grid shrink-0 grid-cols-4 gap-1 border-b border-[#35BFFF]/25 bg-[#0e1b2d] p-1.5">
-              <button
-                onClick={() => setRightSubTab('build')}
-                className={`flex cursor-pointer items-center justify-center gap-1 rounded-xs border py-1.5 text-xs font-bold whitespace-nowrap transition-colors ${
-                  rightSubTab === 'build'
-                    ? 'border-[#FFC247] bg-[#FFC247]/18 text-[#FFC247]'
-                    : 'border-[#35BFFF]/25 bg-[#08121F] text-slate-300 hover:text-white'
-                }`}
-              >
-                <Factory className="h-3.5 w-3.5 shrink-0" />
-                BUILD
-              </button>
-              <button
-                onClick={() => setRightSubTab('infantry')}
-                className={`flex cursor-pointer items-center justify-center gap-1 rounded-xs border py-1.5 text-xs font-bold whitespace-nowrap transition-colors ${
-                  rightSubTab === 'infantry'
-                    ? 'border-[#00F0FF] bg-[#00F0FF]/18 text-[#00F0FF]'
-                    : 'border-[#35BFFF]/25 bg-[#08121F] text-slate-300 hover:text-white'
-                }`}
-              >
-                <Users className="h-3.5 w-3.5 shrink-0" />
-                ทหารราบ
-              </button>
-              <button
-                onClick={() => setRightSubTab('units')}
-                className={`flex cursor-pointer items-center justify-center gap-1 rounded-xs border py-1.5 text-xs font-bold whitespace-nowrap transition-colors ${
-                  rightSubTab === 'units'
-                    ? 'border-[#43E68B] bg-[#43E68B]/18 text-[#43E68B]'
-                    : 'border-[#35BFFF]/25 bg-[#08121F] text-slate-300 hover:text-white'
-                }`}
-              >
-                <Shield className="h-3.5 w-3.5 shrink-0" />
-                รถถัง/ยาน
-              </button>
-              <button
-                onClick={() => setRightSubTab('tech')}
-                className={`flex cursor-pointer items-center justify-center gap-1 rounded-xs border py-1.5 text-xs font-bold whitespace-nowrap transition-colors ${
-                  rightSubTab === 'tech'
-                    ? 'border-purple-400 bg-purple-500/18 text-purple-300'
-                    : 'border-[#35BFFF]/25 bg-[#08121F] text-slate-300 hover:text-white'
-                }`}
-              >
-                <FlaskConical className="h-3.5 w-3.5 shrink-0" />
-                วิจัย
-              </button>
-            </div>
-
-            <div className="nw-scroll flex-1 overflow-y-auto p-2">
-              {rightSubTab === 'build' ? (
-                /* 2-COLUMN LIVING 3D BUILDING GALLERY WITH FACTION & CATEGORY FILTERS */
-                <div className="space-y-2">
-                  <div className="grid grid-cols-4 gap-1">
-                    {(
-                      [
-                        ['all', 'ทั้งหมด'],
-                        ['core', 'ฐาน'],
-                        ['production', 'ผลิต'],
-                        ['defense', 'ป้องกัน'],
-                        ['map_control', 'คุมแผนที่'],
-                        ['special_ops', 'นิวเคลียร์/สกิล'],
-                        ['faction_research', 'วิจัยพิเศษ'],
-                      ] as const
-                    ).map(([cat, label]) => (
-                      <button
-                        key={cat}
-                        type="button"
-                        onClick={() => setBuildingCategoryFilter(cat)}
-                        className={`cursor-pointer rounded-xs border py-1 text-[10px] font-bold transition-colors ${
-                          buildingCategoryFilter === cat
-                            ? cat === 'special_ops'
-                              ? 'border-[#FF425A] bg-[#FF425A]/22 text-[#FF8A9A]'
-                              : cat === 'map_control'
-                                ? 'border-[#FFC247] bg-[#FFC247]/22 text-[#FFC247]'
-                                : cat === 'faction_research'
-                                  ? 'border-purple-400 bg-purple-500/22 text-purple-200'
-                                  : 'border-[#00F0FF] bg-[#00F0FF]/20 text-[#00F0FF]'
-                            : 'border-[#35BFFF]/25 bg-[#08121F] text-slate-400 hover:text-white'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2">
-                    {BUILDABLE_BUILDING_ORDER.filter((bId) => {
-                      const tpl = BUILDING_TEMPLATES[bId];
-                      if (tpl.factionOnly && tpl.factionOnly !== playerTeam.factionId) return false;
-                      if (
-                        buildingCategoryFilter !== 'all' &&
-                        tpl.category !== buildingCategoryFilter
-                      ) {
-                        return false;
-                      }
-                      return true;
-                    }).map((bId) => {
-                      const tpl = BUILDING_TEMPLATES[bId];
-                      const hasReqs = tpl.requires.every((r) => completedBuildingSet.has(r));
-                      // Strict 4-Resource Rule: ALL buildings use Credits ONLY
-                      const canAfford = econ.credits >= tpl.creditCost;
-                      const alreadyUnique =
-                        Boolean(tpl.isUnique) && playerBuildings.some((b) => b.typeId === bId);
-                      const active = placementMode === bId;
-                      const disabled = !hasReqs || alreadyUnique;
-                      const isNukeBld = isNuclearCommandBuilding(bId);
-                      const isMapBld = isMapControlBuilding(bId);
-                      const isSpecialBld = tpl.category === 'special_ops' && !isNukeBld;
-
-                      return (
-                        <button
-                          key={bId}
-                          onClick={() => {
-                            if (disabled || !canAfford) {
-                              triggerErrorFlash(bId);
-                              return;
-                            }
-                            onStartPlacement(active ? null : bId);
-                          }}
-                          onMouseEnter={() =>
-                            setHoveredTip({
-                              title: tpl.name,
-                              description: tpl.description,
-                              creditCost: tpl.creditCost,
-                              energyDelta: tpl.powerDelta,
-                              requirement: !hasReqs
-                                ? `ต้องสร้าง: ${tpl.requires.map((r) => BUILDING_TEMPLATES[r].shortName).join(', ')}`
-                                : alreadyUnique
-                                  ? 'สร้างได้สูงสุด 1 แห่งต่อฐาน'
-                                  : undefined,
-                            })
-                          }
-                          onMouseLeave={() => setHoveredTip(null)}
-                          className={`nw-btn flex flex-col overflow-hidden rounded-xs p-1 text-left ${
-                            active
-                              ? 'border-[#00F0FF] bg-[#00F0FF]/20'
-                              : isNukeBld
-                                ? disabled
-                                  ? 'cursor-not-allowed border-[#FF425A]/30 opacity-45'
-                                  : 'cursor-pointer border-[#FF425A]/55'
-                                : isMapBld
-                                  ? disabled
-                                    ? 'cursor-not-allowed border-[#FFC247]/30 opacity-45'
-                                    : 'cursor-pointer border-[#FFC247]/50'
-                                  : tpl.factionOnly
-                                    ? disabled
-                                      ? 'cursor-not-allowed border-purple-400/30 opacity-45'
-                                      : 'cursor-pointer border-purple-400/50'
-                                    : disabled
-                                      ? 'cursor-not-allowed opacity-45'
-                                      : 'cursor-pointer'
-                          } ${errorFlashKey === bId ? 'nw-anim-error' : ''}`}
-                        >
-                          <div className="relative h-[62px] w-full overflow-hidden rounded-xs">
-                            <AnimatedBuildingVisual
-                              buildingId={bId}
-                              variant="card"
-                              className="h-full w-full"
-                            />
-                            <span
-                              className={`pointer-events-none absolute top-0.5 right-0.5 flex items-center gap-0.5 rounded-xs border px-1 py-0.5 font-display text-[10px] leading-none font-bold tabular-nums shadow-sm ${
-                                tpl.powerDelta > 0
-                                  ? 'border-[#43E68B]/80 bg-[#041d14]/90 text-[#43E68B]'
-                                  : tpl.powerDelta === 0
-                                    ? 'border-slate-400/50 bg-[#071322]/85 text-slate-200'
-                                    : 'border-[#35BFFF]/45 bg-[#071322]/85 text-[#7dd3fc]'
-                              }`}
-                            >
-                              ⚡{tpl.powerDelta > 0 ? `+${tpl.powerDelta}` : tpl.powerDelta}
-                            </span>
-                            <span
-                              className={`pointer-events-none absolute bottom-0.5 left-0.5 rounded-xs border px-1 py-0.5 font-display text-[9px] leading-none font-bold tracking-wider ${
-                                isNukeBld
-                                  ? 'border-[#FF425A]/70 bg-[#2b0810]/90 text-[#FF8A9A]'
-                                  : isSpecialBld
-                                    ? 'border-amber-400/70 bg-[#291806]/90 text-amber-200'
-                                    : isMapBld
-                                      ? 'border-[#FFC247]/65 bg-[#241b07]/90 text-[#FFC247]'
-                                      : tpl.factionOnly
-                                        ? 'border-purple-400/60 bg-[#1a0a2e]/90 text-purple-200'
-                                        : 'border-[#00F0FF]/40 bg-[#05101e]/85 text-[#00F0FF]'
-                              }`}
-                            >
-                              {isNukeBld
-                                ? 'นิวเคลียร์'
-                                : isSpecialBld
-                                  ? 'สกิลพิเศษ'
-                                  : isMapBld
-                                    ? 'คุมแผนที่'
-                                    : tpl.factionOnly
-                                      ? 'วิจัยพิเศษ'
-                                      : '3D'}
-                            </span>
-                          </div>
-                          <div className="mt-0.5 flex w-full items-center justify-between gap-1 px-0.5">
-                            <span className="truncate text-xs font-bold text-white">
-                              {tpl.shortName}
-                            </span>
-                            <span
-                              className={`shrink-0 font-display text-xs font-bold tabular-nums ${
-                                canAfford ? 'text-[#FFC247]' : 'text-[#FF425A]'
-                              }`}
-                            >
-                              ₵{tpl.creditCost}
-                            </span>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ) : rightSubTab === 'infantry' ? (
-                /* 15-UNIT DIVISION INFANTRY PRODUCTION BAY (TIER 1–5 · STARCRAFT + C&C STYLE) */
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between border-b border-[#35BFFF]/20 pb-1.5">
-                    <div className="min-w-0">
-                      <div
-                        className="truncate font-display text-xs font-bold tracking-wider"
-                        style={{ color: infantryDivision.accentHex }}
-                      >
-                        {infantryDivision.name}
-                      </div>
-                      <div className="truncate text-[11px] text-slate-300">
-                        {infantryDivision.subtitleTh}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Tier 1–5 Segmented Filter */}
-                  <div className="grid grid-cols-6 gap-1">
-                    {(['all', 1, 2, 3, 4, 5] as const).map((t) => (
-                      <button
-                        key={String(t)}
-                        type="button"
-                        onClick={() => setInfantryTierFilter(t)}
-                        className={`cursor-pointer rounded-xs border py-1 font-display text-[11px] font-bold transition-colors ${
-                          infantryTierFilter === t
-                            ? 'border-[#00F0FF] bg-[#00F0FF]/20 text-[#00F0FF]'
-                            : 'border-[#35BFFF]/25 bg-[#08121F] text-slate-400 hover:text-white'
-                        }`}
-                      >
-                        {t === 'all' ? 'ทั้งหมด' : `T${t}`}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {infantryRoster15.map((clsId) => {
-                      const tpl = UNIT_TEMPLATES[clsId];
-                      const reqs = tpl.requiredBuildings ?? [tpl.producedBy];
-                      const missingReqs = reqs.filter((r) => !completedBuildingSet.has(r));
-                      const unlocked = missingReqs.length === 0;
-                      // Strict 4-Resource Rule: ALL infantry units use Credits ONLY
-                      const canAfford = econ.credits >= tpl.creditCost;
-                      const tierNum = tpl.infantryTier ?? 1;
-                      const tierRule = INFANTRY_TIER_RULES[tierNum];
-                      const abilityShort = tpl.canCloak
-                        ? 'Stealth'
-                        : tpl.repairAuraHpPerSec
-                          ? 'Heal'
-                          : tpl.empDuration
-                            ? 'EMP'
-                            : tpl.isCommander
-                              ? 'CMD'
-                              : tpl.maxShield >= 120
-                                ? 'Shield'
-                                : `T${tierNum}`;
-
-                      const queuedCount = queuedCountByClass.get(clsId) ?? 0;
-
-                      return (
-                        <button
-                          key={clsId}
-                          onClick={() => {
-                            const ok = onQueueUnit(clsId);
-                            if (!ok) triggerErrorFlash(clsId);
-                          }}
-                          onContextMenu={(e) => {
-                            e.preventDefault();
-                            onOpenUnitProfile(clsId);
-                          }}
-                          onMouseEnter={() =>
-                            setHoveredTip({
-                              title: `${tpl.rosterCode} ${tpl.name} · Tier ${tierNum}`,
-                              description: `${tpl.role} · เวลาฝึก ${tpl.buildTime}s · HP ${tpl.maxHp} / โล่ ${tpl.maxShield} · โจมตี ${tpl.damage} · ระยะ ${tpl.attackRange} · ${tpl.specialAbilityLabel ?? ''} (คลิกขวาเปิดโปรไฟล์)`,
-                              creditCost: tpl.creditCost,
-                              requirement: !unlocked
-                                ? `ปลดล็อก ${tierRule.labelTh}: ต้องสร้าง ${missingReqs.map((m) => BUILDING_TEMPLATES[m].shortName).join(' + ')}`
-                                : undefined,
-                            })
-                          }
-                          onMouseLeave={() => setHoveredTip(null)}
-                          className={`nw-btn relative flex flex-col items-center rounded-xs p-1 text-center ${
-                            !unlocked ? 'cursor-not-allowed opacity-45' : 'cursor-pointer'
-                          } ${errorFlashKey === clsId ? 'nw-anim-error' : ''}`}
-                        >
-                          <div className="relative w-full">
-                            <NeonIconCanvas
-                              iconKey={clsId}
-                              primaryHex={infantryDivision.accentHex}
-                              className="h-10 w-full rounded-xs object-cover"
-                            />
-                            <span className="absolute top-0.5 left-0.5 bg-[#060f1c]/88 px-1 font-display text-[10px] font-bold text-[#00F0FF]">
-                              T{tierNum}
-                            </span>
-                            {queuedCount > 0 ? (
-                              <span className="absolute top-0.5 right-0.5 bg-amber-400 px-1 font-mono text-[10px] font-black text-slate-950 tabular-nums">
-                                ×{queuedCount}
-                              </span>
-                            ) : (
-                              <span className="absolute top-0.5 right-0.5 bg-[#060f1c]/85 px-1 font-mono text-[9px] text-slate-300 tabular-nums">
-                                {tpl.buildTime}s
-                              </span>
-                            )}
-                            <span className="absolute right-0.5 bottom-0.5 bg-[#060f1c]/88 px-1 font-display text-[9px] font-bold text-slate-200">
-                              {abilityShort}
-                            </span>
-                          </div>
-                          <span className="mt-0.5 w-full truncate text-[11px] font-bold text-white">
-                            {tpl.name}
-                          </span>
-                          <span
-                            className={`font-display text-xs font-bold tabular-nums ${
-                              canAfford ? 'text-[#FFC247]' : 'text-[#FF425A]'
-                            }`}
-                          >
-                            ₵{tpl.creditCost}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ) : rightSubTab === 'units' ? (
-                /* CATEGORIZED VEHICLES · AIRCRAFT · NAVAL PRODUCTION BAY */
-                <div className="space-y-2">
-                  <div className="grid grid-cols-4 gap-1">
-                    {(
-                      [
-                        ['all', 'ทั้งหมด'],
-                        ['vehicle', 'ยานเกราะ'],
-                        ['air', 'อากาศยาน'],
-                        ['naval', 'กองเรือรบ'],
-                      ] as const
-                    ).map(([dom, label]) => (
-                      <button
-                        key={dom}
-                        type="button"
-                        onClick={() => setUnitDomainFilter(dom)}
-                        className={`cursor-pointer rounded-xs border py-1 text-[10px] font-bold transition-colors ${
-                          unitDomainFilter === dom
-                            ? 'border-[#43E68B] bg-[#43E68B]/20 text-[#43E68B]'
-                            : 'border-[#35BFFF]/25 bg-[#08121F] text-slate-400 hover:text-white'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {filteredUnitRoster.map((clsId) => {
-                      const tpl = UNIT_TEMPLATES[clsId];
-                      const hasFactory = completedBuildingSet.has(tpl.producedBy);
-                      const hasLab =
-                        !tpl.requiresResearchLab ||
-                        completedBuildingSet.has(BuildingTypeId.ResearchLab);
-                      const unlocked = hasFactory && hasLab;
-                      // Strict 4-Resource Rule: ALL vehicles/aircraft/ships use Credits ONLY
-                      const canAfford = econ.credits >= tpl.creditCost;
-                      const queuedCount = queuedCountByClass.get(clsId) ?? 0;
-
-                      return (
-                        <button
-                          key={clsId}
-                          onClick={() => {
-                            const ok = onQueueUnit(clsId);
-                            if (!ok) triggerErrorFlash(clsId);
-                          }}
-                          onContextMenu={(e) => {
-                            e.preventDefault();
-                            onOpenUnitProfile(clsId);
-                          }}
-                          onMouseEnter={() =>
-                            setHoveredTip({
-                              title: tpl.rosterCode ? `${tpl.rosterCode} ${tpl.name}` : tpl.name,
-                              description: `${tpl.role} · เวลาผลิต ${tpl.buildTime}s · HP ${tpl.maxHp} · โจมตี ${tpl.damage} · ระยะ ${tpl.attackRange} (คลิกขวาเปิดโปรไฟล์)`,
-                              creditCost: tpl.creditCost,
-                              requirement: !hasFactory
-                                ? `ต้องสร้าง: ${BUILDING_TEMPLATES[tpl.producedBy].shortName}`
-                                : !hasLab
-                                  ? 'ต้องสร้าง: ห้องวิจัย'
-                                  : undefined,
-                            })
-                          }
-                          onMouseLeave={() => setHoveredTip(null)}
-                          className={`nw-btn relative flex flex-col items-center rounded-xs p-1 text-center ${
-                            !unlocked ? 'cursor-not-allowed opacity-45' : 'cursor-pointer'
-                          } ${errorFlashKey === clsId ? 'nw-anim-error' : ''}`}
-                        >
-                          <div className="relative w-full">
-                            <NeonIconCanvas
-                              iconKey={clsId}
-                              primaryHex={faction.primaryHex}
-                              className="h-10 w-full rounded-xs object-cover"
-                            />
-                            {queuedCount > 0 ? (
-                              <span className="absolute top-0.5 right-0.5 bg-amber-400 px-1 font-mono text-[10px] font-black text-slate-950 tabular-nums">
-                                ×{queuedCount}
-                              </span>
-                            ) : (
-                              <span className="absolute top-0.5 right-0.5 bg-[#060f1c]/85 px-1 font-mono text-[9px] text-slate-300 tabular-nums">
-                                {tpl.buildTime}s
-                              </span>
-                            )}
-                          </div>
-                          <span className="mt-0.5 w-full truncate text-xs font-bold text-white">
-                            {tpl.rosterCode ? `${tpl.rosterCode} ${tpl.name.split(' ')[0]}` : tpl.name}
-                          </span>
-                          <span
-                            className={`font-display text-[13px] font-bold tabular-nums ${
-                              canAfford ? 'text-[#FFC247]' : 'text-[#FF425A]'
-                            }`}
-                          >
-                            ₵{tpl.creditCost}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ) : (
-                <div className="space-y-2.5">
-                  {onOpenTechTree && (
-                    <button
-                      type="button"
-                      onClick={onOpenTechTree}
-                      className="nw-chamfer-sm flex w-full cursor-pointer items-center justify-center gap-2 border border-cyan-400/75 bg-cyan-500/18 py-2 font-display text-xs font-bold tracking-wider text-cyan-200 uppercase transition-colors hover:bg-cyan-500/30"
-                    >
-                      <Cpu className="h-4 w-4" />
-                      เปิดผังเทคโนโลยีแบบเต็มจอ [T]
-                    </button>
-                  )}
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      onClick={onToggleRepairMode}
-                      onMouseEnter={() =>
-                        setHoveredTip({
-                          title: 'REPAIR · ซ่อมแซมภาคสนาม',
-                          hotkey: 'R',
-                          description: 'คลิกซ่อมสิ่งปลูกสร้างหรือยานพาหนะฝ่ายเราที่เสียหายโดยใช้เครดิต',
-                        })
-                      }
-                      onMouseLeave={() => setHoveredTip(null)}
-                      className={`nw-btn flex cursor-pointer items-center justify-center gap-1.5 rounded-xs py-2.5 text-sm font-bold ${
-                        repairMode
-                          ? 'border-[#43E68B] bg-[#43E68B]/20 text-[#43E68B]'
-                          : 'text-[#43E68B]'
-                      }`}
-                    >
-                      <Wrench className="h-4 w-4" />
-                      ซ่อมแซม [R]
-                    </button>
-                    <button
-                      onClick={() => {
-                        if (!nuclearReadyToFire) {
-                          triggerErrorFlash('ion');
-                          return;
-                        }
-                        onActivateSuperweapon();
-                      }}
-                      onMouseEnter={() =>
-                        setHoveredTip({
-                          title: nuclearSpec.nameTh,
-                          description: `${nuclearSpec.descriptionTh} (ชาร์จ ${Math.round(snapshot.superweaponCharge * 100)}%)`,
-                          quantumCoreCost: nuclearSpec.quantumCoreCost,
-                          crystalCost: nuclearSpec.nuclearCrystalCost,
-                          requirement: !snapshot.superweaponReady
-                            ? `ต้องสร้าง ${BUILDING_TEMPLATES[nuclearSpec.buildingTypeId].shortName} และรอชาร์จครบ 100%`
-                            : !canAffordNuclear
-                              ? `ต้องการ ${nuclearSpec.quantumCoreCost} Quantum Core + ${nuclearSpec.nuclearCrystalCost} Nuclear Crystal`
-                              : undefined,
-                        })
-                      }
-                      onMouseLeave={() => setHoveredTip(null)}
-                      className={`nw-btn flex cursor-pointer items-center justify-center gap-1.5 rounded-xs py-2.5 text-sm font-bold ${
-                        nuclearReadyToFire
-                          ? 'border-[#FF425A] bg-[#FF425A]/20 text-[#FF8A9A]'
-                          : 'text-slate-300 opacity-60'
-                      } ${errorFlashKey === 'ion' ? 'nw-anim-error' : ''}`}
-                    >
-                      <Flame className="h-4 w-4" />
-                      นิวเคลียร์ {Math.round(snapshot.superweaponCharge * 100)}%
-                    </button>
-                  </div>
-
-                  {/* 25-Tech Research Progress Header (DATA CORE ONLY) + Category Filter Bar */}
-                  <div className="flex items-center justify-between border-b border-[#35BFFF]/20 pb-1.5">
-                    <span className="font-display text-xs font-bold tracking-wider text-[#38BDF8]">
-                      วิจัยเทคโนโลยี (ใช้ Data Core เท่านั้น)
-                    </span>
-                    <span className="font-display text-xs font-bold text-[#43E68B] tabular-nums">
-                      {snapshot.completedTechs.length} / {TECH_UPGRADE_LIST.length}
-                    </span>
-                  </div>
-
-                  {snapshot.activeResearch && (
-                    <div className="rounded-xs border border-[#00F0FF]/45 bg-[#08192e] p-2">
-                      <div className="flex items-center justify-between text-xs font-bold text-[#00F0FF]">
-                        <span className="truncate">
-                          กำลังวิจัย: {TECH_UPGRADES[snapshot.activeResearch.upgradeId].name}
-                        </span>
-                        <span className="font-display tabular-nums">
-                          {Math.round(
-                            ((snapshot.activeResearch.totalTime -
-                              snapshot.activeResearch.remainingTime) /
-                              Math.max(0.1, snapshot.activeResearch.totalTime)) *
-                              100,
-                          )}
-                          %
-                        </span>
-                      </div>
-                      <div className="mt-1 h-1.5 w-full overflow-hidden rounded-xs bg-[#040d18]">
-                        <div
-                          className="h-full bg-[#00F0FF] transition-all"
-                          style={{
-                            width: `${Math.round(
-                              ((snapshot.activeResearch.totalTime -
-                                snapshot.activeResearch.remainingTime) /
-                                Math.max(0.1, snapshot.activeResearch.totalTime)) *
-                                100,
-                            )}%`,
-                          }}
-                        />
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-6 gap-1">
-                    <button
-                      type="button"
-                      onClick={() => setTechCategoryFilter('all')}
-                      className={`cursor-pointer rounded-xs border py-1 text-[10px] font-bold transition-colors ${
-                        techCategoryFilter === 'all'
-                          ? 'border-purple-400 bg-purple-500/22 text-purple-200'
-                          : 'border-[#35BFFF]/25 bg-[#08121F] text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      ทั้งหมด
-                    </button>
-                    {TECH_CATEGORIES.map((cat) => (
-                      <button
-                        key={cat.id}
-                        type="button"
-                        onClick={() => setTechCategoryFilter(cat.id)}
-                        className={`cursor-pointer rounded-xs border py-1 text-[10px] font-bold transition-colors ${
-                          techCategoryFilter === cat.id
-                            ? 'border-[#00F0FF] bg-[#00F0FF]/20 text-[#00F0FF]'
-                            : 'border-[#35BFFF]/25 bg-[#08121F] text-slate-400 hover:text-white'
-                        }`}
-                      >
-                        {cat.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="space-y-1.5">
-                    {TECH_UPGRADE_LIST.filter(
-                      (tech) =>
-                        techCategoryFilter === 'all' || tech.category === techCategoryFilter,
-                    ).map((tech) => {
-                      const done = snapshot.completedTechs.includes(tech.id);
-                      const active = snapshot.activeResearch?.upgradeId === tech.id;
-                      const hasLab = completedBuildingSet.has(BuildingTypeId.ResearchLab);
-                      const hasPrereq =
-                        !tech.requiresTech || snapshot.completedTechs.includes(tech.requiresTech);
-                      const dataCoreCost = getTechDataCoreCost(tech);
-                      // Strict 4-Resource Rule: Research uses Data Core ONLY
-                      const canAfford = econ.dataCores >= dataCoreCost;
-                      const locked = !hasLab || !hasPrereq;
-
-                      return (
-                        <button
-                          key={tech.id}
-                          onClick={() => {
-                            const ok = onStartResearch(tech.id);
-                            if (!ok) triggerErrorFlash(tech.id);
-                          }}
-                          onMouseEnter={() =>
-                            setHoveredTip({
-                              title: `[${tech.code} · T${tech.tier}] ${tech.name}`,
-                              description: tech.description,
-                              dataCoreCost,
-                              requirement: !hasLab
-                                ? 'ต้องสร้าง: ห้องวิจัยเทคโนโลยี'
-                                : !hasPrereq && tech.requiresTech
-                                  ? `ต้องวิจัยก่อน: ${TECH_UPGRADES[tech.requiresTech].name}`
-                                  : undefined,
-                            })
-                          }
-                          onMouseLeave={() => setHoveredTip(null)}
-                          className={`nw-btn flex w-full cursor-pointer flex-col gap-0.5 rounded-xs px-2.5 py-2 text-left text-xs ${
-                            done
-                              ? 'border-[#43E68B]/60 bg-[#43E68B]/10 text-[#43E68B]'
-                              : active
-                                ? 'border-[#00F0FF] bg-[#00F0FF]/15 text-[#00F0FF]'
-                                : locked
-                                  ? 'text-slate-300 opacity-50'
-                                  : 'text-slate-100'
-                          } ${errorFlashKey === tech.id ? 'nw-anim-error' : ''}`}
-                        >
-                          <div className="flex w-full items-center justify-between gap-1.5">
-                            <span className="flex min-w-0 items-center gap-1.5 font-bold">
-                              <span className="shrink-0 rounded-xs bg-[#061224] px-1 py-0.5 font-display text-[9px] text-purple-300">
-                                T{tech.tier}
-                              </span>
-                              <span className="truncate">{tech.name}</span>
-                            </span>
-                            <span
-                              className={`shrink-0 font-display text-xs font-bold tabular-nums ${
-                                done
-                                  ? 'text-[#43E68B]'
-                                  : active
-                                    ? 'text-[#00F0FF]'
-                                    : canAfford
-                                      ? 'text-[#38BDF8]'
-                                      : 'text-[#FF425A]'
-                              }`}
-                            >
-                              {done ? 'เสร็จ' : active ? 'วิจัย...' : `${dataCoreCost} DC`}
-                            </span>
-                          </div>
-                          <div className="line-clamp-1 text-[11px] text-slate-300">
-                            {tech.description}
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Always-Accessible Quick Repair & Nuclear Launch Footer inside Right BUILD Panel */}
-            {rightSubTab === 'build' && (
-              <div className="grid shrink-0 grid-cols-2 gap-1.5 border-t border-[#35BFFF]/25 bg-[#0a1524] p-2">
-                <button
-                  onClick={onToggleRepairMode}
-                  className={`nw-btn flex cursor-pointer items-center justify-center gap-1.5 rounded-xs py-1.5 text-sm font-bold ${
-                    repairMode
-                      ? 'border-[#43E68B] bg-[#43E68B]/20 text-[#43E68B]'
-                      : 'text-[#43E68B]'
-                  }`}
-                >
-                  <Wrench className="h-4 w-4" />
-                  ซ่อม [R]
-                </button>
-                <button
-                  onClick={() => {
-                    if (!nuclearReadyToFire) {
-                      triggerErrorFlash('ion_quick');
-                      return;
-                    }
-                    onActivateSuperweapon();
-                  }}
-                  className={`nw-btn flex cursor-pointer items-center justify-center gap-1.5 rounded-xs py-1.5 text-sm font-bold ${
-                    nuclearReadyToFire
-                      ? 'border-[#FF425A] bg-[#FF425A]/20 text-[#FF8A9A]'
-                      : 'text-slate-300 opacity-60'
-                  } ${errorFlashKey === 'ion_quick' ? 'nw-anim-error' : ''}`}
-                >
-                  <Flame className="h-4 w-4" />
-                  นิวเคลียร์ {Math.round(snapshot.superweaponCharge * 100)}%
-                </button>
-              </div>
-            )}
-          </section>
-        </aside>
+          </div>
+        )}
       </div>
 
       {/* ═══════════════════════════════════════════════════════════════════════ */}
-      {/* BOTTOM TACTICAL CONSOLE: UNIT STATUS (3×6) · COMM PORTRAIT · 3×3 COMMAND CARD */}
+      {/* 03A – WAR ALERTS & CRYSTAL INTEL (DOCKED CLEANLY LEFT OF RA2 SIDEBAR)   */}
       {/* ═══════════════════════════════════════════════════════════════════════ */}
-      <footer className="nw-console relative z-30 flex h-[228px] shrink-0 items-stretch gap-2 border-t px-2.5 py-1.5">
-        {/* ── 04 – UNIT STATUS + CONTROL GROUPS 1–9 + 3×6 SELECTED UNIT GRID ── */}
-        <section className="nw-module flex min-w-0 flex-1 flex-col rounded-xs">
-          {/* Control Groups 1..9 & Stance Bar */}
-          <div className="flex items-center justify-between border-b border-[#35BFFF]/25 bg-[#0e1b2d] px-2.5 py-1">
-            <div className="flex items-center gap-1">
-              <span className="mr-1 font-display text-[11px] font-bold tracking-wider text-slate-300">
-                GROUPS
+      <div className="pointer-events-none absolute top-[60px] right-[406px] z-20 flex w-[280px] flex-col gap-1.5">
+        {battleAlerts.slice(0, 3).map((alert) => {
+          const hasCoords = alert.col !== undefined && alert.row !== undefined;
+          const isDanger = alert.severity === 'danger';
+          const isSuccess = alert.severity === 'success';
+          const rowStyle = isDanger
+            ? 'border-rose-500/85 bg-gradient-to-r from-[#3a0d16]/95 to-[#1b0810]/90 text-rose-100'
+            : isSuccess
+              ? 'border-emerald-400/75 bg-gradient-to-r from-[#0a2b1d]/95 to-[#071814]/90 text-emerald-100'
+              : 'border-sky-400/75 bg-gradient-to-r from-[#0b2340]/95 to-[#071426]/90 text-sky-100';
+          return (
+            <button
+              key={alert.id}
+              type="button"
+              onClick={() => {
+                if (hasCoords) onNavigateTile(alert.col!, alert.row!);
+                onDismissAlert(alert.id);
+              }}
+              title={hasCoords ? 'คลิกเพื่อเลื่อนกล้องไปยังตำแหน่งเหตุการณ์' : 'คลิกเพื่อปิดแจ้งเตือน'}
+              className={`nw-hud-alert-row nw-anim-slide pointer-events-auto flex w-full cursor-pointer items-center gap-2.5 border px-3 py-2 text-left transition-transform hover:-translate-x-0.5 ${rowStyle} ${
+                isDanger ? 'nw-anim-alert' : ''
+              }`}
+            >
+              {isDanger ? (
+                <AlertTriangle className="h-5 w-5 shrink-0 text-rose-400" />
+              ) : isSuccess ? (
+                <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-400" />
+              ) : (
+                <Info className="h-5 w-5 shrink-0 text-sky-300" />
+              )}
+              <div className="min-w-0 flex-1 leading-snug">
+                <div className="truncate text-sm font-extrabold">{alert.title}</div>
+                {alert.detail && (
+                  <div className="truncate text-xs opacity-90">{alert.detail}</div>
+                )}
+              </div>
+            </button>
+          );
+        })}
+
+        {/* Hovered 3D Crystal Deposit Intel (when hovering mineral fields) */}
+        {hoveredCrystalInfo && (
+          <div className="nw-hud-bevel-frame pointer-events-none rounded-xs p-2.5 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1 font-bold text-emerald-300">
+                <Gem className="h-3.5 w-3.5" />
+                แหล่งแร่คริสตัล
               </span>
-              {[1, 2, 3, 4, 5, 6, 7, 8, 9, 0].map((g) => {
-                const count = snapshot.units.filter(
-                  (u) => u.team === PLAYER_TEAM && u.controlGroup === g,
-                ).length;
+              <span className="font-display font-bold text-emerald-300 tabular-nums">
+                {hoveredCrystalInfo.remaining.toLocaleString()}
+              </span>
+            </div>
+            <div className="mt-1 h-1.5 w-full overflow-hidden rounded-xs bg-black/60">
+              <div
+                className="h-full bg-gradient-to-r from-emerald-500 to-cyan-300"
+                style={{ width: `${hoveredCrystalInfo.pct}%` }}
+              />
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* ═══════════════════════════════════════════════════════════════════════ */}
+      {/* 03B – RED ALERT 2 RIGHT COMMAND SIDEBAR: MINIMAP + ATTACHED BUILD BAY   */}
+      {/* ═══════════════════════════════════════════════════════════════════════ */}
+      <motion.aside
+        initial={{ opacity: 0, x: 24 }}
+        animate={{ opacity: 1, x: 0 }}
+        transition={{ duration: 0.24, ease: SIDEBAR_EASE }}
+        className="pointer-events-none absolute top-[58px] right-2.5 bottom-[224px] z-30 flex w-[388px] flex-col gap-1.5"
+      >
+        {/* Top of RA2 Sidebar: Beveled Tactical Minimap + 4 Vertical Rail Controls */}
+        <section className="nw-hud-bevel-frame pointer-events-auto relative flex w-full shrink-0 items-stretch justify-between gap-1.5 overflow-hidden rounded-xs p-1.5">
+          <FactionCornerSvg
+            motif={factionTheme.techMotif}
+            accentHex={factionTheme.accentHex}
+            secondaryHex={factionTheme.secondaryHex}
+            size="sm"
+          />
+          <div className="min-w-0 flex-1 overflow-hidden rounded-xs">
+            <TacticalMinimap
+              map={map}
+              fogGrid={fogGrid}
+              fogVersion={snapshot.fogVersion}
+              units={snapshot.units}
+              buildings={snapshot.buildings}
+              teams={snapshot.teams}
+              viewport={viewport}
+              widthPx={mmDims.w}
+              heightPx={mmDims.h}
+              pingMode={pingMode}
+              markers={minimapMarkers}
+              onNavigateTile={onNavigateTile}
+              onPingTile={(col, row) => {
+                onPingTile(col, row);
+                setPingMode(false);
+              }}
+            />
+          </div>
+
+          {/* 4-Button Vertical Right Rail (+, Center Base/Ping, -, Layers/Zoom) */}
+          <div className="flex shrink-0 flex-col justify-between gap-1">
+            <button
+              type="button"
+              onClick={() =>
+                setMinimapSize((s) => (s === 'sm' ? 'md' : 'lg'))
+              }
+              title="ขยายแผนที่เรดาร์"
+              className="nw-btn flex h-8 w-8 cursor-pointer items-center justify-center rounded-xs text-sky-200 hover:text-white"
+            >
+              <Plus className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={onFocusBase}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                setPingMode((v) => !v);
+              }}
+              title="กลับศูนย์บัญชาการ [H] (คลิกขวาเพื่อเปิดโหมด Ping)"
+              className={`nw-btn flex h-8 w-8 cursor-pointer items-center justify-center rounded-xs ${
+                pingMode ? 'border-amber-400 text-amber-300' : 'text-cyan-300 hover:text-white'
+              }`}
+            >
+              {pingMode ? <Radio className="h-4 w-4" /> : <Crosshair className="h-4 w-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setMinimapSize((s) => (s === 'lg' ? 'md' : 'sm'))
+              }
+              title="ย่อแผนที่เรดาร์"
+              className="nw-btn flex h-8 w-8 cursor-pointer items-center justify-center rounded-xs text-sky-200 hover:text-white"
+            >
+              <Minus className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={onToggleTacticalZoom}
+              title="สลับมุมมอง Tactical Zoom / แผนที่ยุทธวิธี [Tab]"
+              className={`nw-btn flex h-8 w-8 cursor-pointer items-center justify-center rounded-xs ${
+                tacticalZoom
+                  ? 'border-amber-400 bg-amber-400/20 text-amber-300'
+                  : 'text-sky-200 hover:text-white'
+              }`}
+            >
+              <Layers className="h-4 w-4" />
+            </button>
+          </div>
+        </section>
+
+        {/* Directly Attached Below Minimap (RA2 Style): Holographic Build Status + Quick 5-Tab Bar */}
+        <div className="nw-hud-holo-card pointer-events-auto relative flex w-full shrink-0 items-center gap-2.5 overflow-hidden px-3 py-2">
+          <FactionCornerSvg
+            motif={factionTheme.techMotif}
+            accentHex={factionTheme.accentHex}
+            secondaryHex={factionTheme.secondaryHex}
+            size="sm"
+          />
+          <button
+            type="button"
+            onClick={() => openDrawerToTab(holoProductionStatus.kind === 'tech' ? 'tech' : 'build')}
+            title="คลิกเพื่อเปิด/พับแผงก่อสร้างแบบ Red Alert 2 [B]"
+            className="relative h-14 w-16 shrink-0 cursor-pointer overflow-hidden rounded-xs border bg-[#041428]"
+            style={{
+              borderColor: factionTheme.accentHex,
+              boxShadow: `0 0 12px ${factionTheme.accentHex}44`,
+            }}
+          >
+            <div className="h-full w-full opacity-90 [filter:hue-rotate(15deg)_saturate(1.5)_contrast(1.15)]">
+              <AnimatedBuildingVisual
+                buildingId={holoProductionStatus.buildingId}
+                variant="card"
+                className="h-full w-full"
+              />
+            </div>
+            <div className="nw-portrait-scanlines pointer-events-none absolute inset-0" />
+          </button>
+
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="truncate font-display text-sm font-extrabold text-white">
+                {holoProductionStatus.title}
+              </span>
+              {holoProductionStatus.cancelJobId ? (
+                <button
+                  type="button"
+                  onClick={() => onCancelProduction(holoProductionStatus.cancelJobId!)}
+                  title="ยกเลิกคิวผลิต"
+                  className="shrink-0 cursor-pointer rounded-xs border border-rose-400/70 bg-rose-600/25 px-2 py-0.5 text-xs font-extrabold text-rose-100 hover:bg-rose-600/45"
+                >
+                  ยกเลิก
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setDrawerOpen((v) => !v)}
+                  className={`shrink-0 cursor-pointer rounded-xs border px-2 py-0.5 text-xs font-extrabold transition-colors ${
+                    drawerOpen
+                      ? 'nw-red-tab-active'
+                      : 'border-cyan-400/65 bg-cyan-500/20 text-cyan-100 hover:bg-cyan-500/35'
+                  }`}
+                >
+                  {drawerOpen ? 'พับแผง' : 'ก่อสร้าง [B]'}
+                </button>
+              )}
+            </div>
+
+            <div className="mt-0.5 flex items-center justify-between text-xs font-semibold text-sky-100">
+              <span className="truncate">{holoProductionStatus.subtitle}</span>
+              <span className="font-display text-xs font-black text-cyan-300 tabular-nums">
+                {holoProductionStatus.pct}%
+              </span>
+            </div>
+
+            <div className="mt-1 h-2 w-full overflow-hidden rounded-xs border border-cyan-400/45 bg-[#030c18]">
+              <div
+                className="relative h-full bg-gradient-to-r from-sky-500 via-cyan-400 to-sky-200 transition-all duration-200"
+                style={{ width: `${Math.max(4, holoProductionStatus.pct)}%` }}
+              >
+                <div className="nw-progress-sweep absolute inset-y-0 w-10 bg-white/45" />
+              </div>
+            </div>
+
+            <AnimatePresence initial={false}>
+              {!drawerOpen && (
+                <motion.div
+                  key="collapsed-quick-tabs"
+                  initial={{ opacity: 0, y: -6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.16, ease: SIDEBAR_EASE }}
+                  className="mt-1.5 grid grid-cols-5 gap-1 text-xs font-extrabold"
+                >
+                  {(
+                    [
+                      ['build', 'ฐาน'],
+                      ['infantry', 'ทหาร'],
+                      ['units', 'ยาน'],
+                      ['tech', 'วิจัย'],
+                      ['nuclear', 'นิวเคลียร์'],
+                    ] as const
+                  ).map(([tabId, label]) => (
+                    <button
+                      key={tabId}
+                      type="button"
+                      onClick={() => openDrawerToTab(tabId)}
+                      className={`cursor-pointer rounded-xs border py-0.5 text-center whitespace-nowrap transition-colors ${
+                        tabId === 'nuclear' && nuclearReadyToFire
+                          ? 'nw-anim-alert border-red-400 bg-red-900/75 text-red-100 hover:bg-red-700'
+                          : 'border-sky-400/30 bg-[#071528]/90 text-sky-100 hover:border-red-400/75 hover:text-white'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+        </div>
+
+        {/* Attached Red Alert 2 Construction / Infantry / Vehicle / Tech / Nuclear Sidebar */}
+        <AnimatePresence initial={false}>
+          {drawerOpen && (
+            <motion.div
+              key="ra2-production-drawer-shell"
+              initial={{ opacity: 0, x: 24, scale: 0.985 }}
+              animate={{ opacity: 1, x: 0, scale: 1 }}
+              exit={{ opacity: 0, x: 20, scale: 0.985 }}
+              transition={{ duration: 0.2, ease: SIDEBAR_EASE }}
+              className="flex min-h-0 w-full flex-1 flex-col"
+            >
+              <BattleProductionDrawer
+                dockedRa2
+                activeTab={drawerTab}
+                onChangeTab={setDrawerTab}
+                onClose={() => setDrawerOpen(false)}
+                snapshot={snapshot}
+                placementMode={placementMode}
+                repairMode={repairMode}
+                superweaponMode={superweaponMode}
+                nuclearReadyToFire={nuclearReadyToFire}
+                canAffordNuclear={canAffordNuclear}
+                errorFlashKey={errorFlashKey}
+                onTriggerError={triggerErrorFlash}
+                onHoverTip={setHoveredTip}
+                onStartPlacement={onStartPlacement}
+                onQueueUnit={onQueueUnit}
+                onStartResearch={onStartResearch}
+                onToggleRepairMode={onToggleRepairMode}
+                onActivateSuperweapon={onActivateSuperweapon}
+                onSetRallyPoint={onSetRallyPoint}
+                onOpenUnitProfile={onOpenUnitProfile}
+                onOpenTechTree={onOpenTechTree}
+              />
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </motion.aside>
+
+      {/* ═══════════════════════════════════════════════════════════════════════ */}
+      {/* CONTEXT TOOLTIP BESIDE RA2 SIDEBAR                                      */}
+      {/* ═══════════════════════════════════════════════════════════════════════ */}
+
+      <AnimatePresence>
+        {hoveredTip && (
+          <motion.div
+            key={hoveredTip.title}
+            initial={{ opacity: 0, x: 12 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: 8 }}
+            transition={{ duration: 0.15, ease: SIDEBAR_EASE }}
+            className="nw-hud-bevel-frame pointer-events-none absolute right-[406px] bottom-[232px] z-30 w-[348px] rounded-xs p-3.5"
+          >
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-display text-base font-extrabold text-cyan-200">{hoveredTip.title}</span>
+            {hoveredTip.hotkey && (
+              <span className="rounded-xs border border-red-400/75 bg-red-600/30 px-2 py-0.5 font-display text-xs font-black text-white">
+                {hoveredTip.hotkey}
+              </span>
+            )}
+          </div>
+          <p className="mt-1.5 text-sm leading-relaxed text-slate-100">{hoveredTip.description}</p>
+          {(hoveredTip.creditCost !== undefined ||
+            hoveredTip.dataCoreCost !== undefined ||
+            hoveredTip.quantumCoreCost !== undefined ||
+            hoveredTip.crystalCost !== undefined ||
+            hoveredTip.energyDelta !== undefined) && (
+            <div className="mt-2 flex flex-wrap items-center gap-3 border-t border-sky-400/25 pt-2 font-display text-sm font-black tabular-nums">
+              {hoveredTip.creditCost !== undefined && hoveredTip.creditCost > 0 && (
+                <span className="text-amber-300">₵ {hoveredTip.creditCost}</span>
+              )}
+              {hoveredTip.dataCoreCost !== undefined && hoveredTip.dataCoreCost > 0 && (
+                <span className="text-sky-300">DC {hoveredTip.dataCoreCost}</span>
+              )}
+              {hoveredTip.quantumCoreCost !== undefined && hoveredTip.quantumCoreCost > 0 && (
+                <span className="text-fuchsia-300">QC {hoveredTip.quantumCoreCost}</span>
+              )}
+              {hoveredTip.crystalCost !== undefined && hoveredTip.crystalCost > 0 && (
+                <span className="text-emerald-300">◈ {hoveredTip.crystalCost}</span>
+              )}
+              {hoveredTip.energyDelta !== undefined && hoveredTip.energyDelta !== 0 && (
+                <span className={hoveredTip.energyDelta > 0 ? 'text-emerald-300' : 'text-rose-400'}>
+                  ⚡ {hoveredTip.energyDelta > 0 ? `+${hoveredTip.energyDelta}` : hoveredTip.energyDelta}
+                </span>
+              )}
+            </div>
+          )}
+          {hoveredTip.requirement && (
+            <div className="mt-1.5 text-xs font-bold text-rose-300">
+              {hoveredTip.requirement}
+            </div>
+          )}
+            </motion.div>
+          )}
+      </AnimatePresence>
+
+      {/* ═══════════════════════════════════════════════════════════════════════ */}
+      {/* 05 – BOTTOM COMMAND DOCK:                                               */}
+      {/*   BOTTOM-LEFT: COMMANDER PROFILE & ARMY STATUS                          */}
+      {/*   BOTTOM-CENTER: CONTROL GROUPS (1-5+) & UNIT SELECTION 2×5 BAY         */}
+      {/*   BOTTOM-RIGHT: 2×4 UNIT COMMANDS & COMMAND SKILLS MATRIX               */}
+      {/* ═══════════════════════════════════════════════════════════════════════ */}
+      <footer className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex items-end justify-between gap-2.5 px-2.5 pb-2">
+        {/* ── BOTTOM-LEFT COLUMN: COLLAPSIBLE SKILLS DOCK (ABOVE 'ดูศัตรู') + COMMANDER/HOSTILE PROFILE ── */}
+        <div className="pointer-events-none flex w-[446px] shrink-0 flex-col items-stretch gap-1.5">
+          {/* Collapsible Active Skills & Super Weapons Dock (positioned directly above the ดูศัตรู button) */}
+          {(() => {
+            const allLeftSkills = [...factionSpecialAbilities, ...mapControlAbilities];
+            const readySuperWeaponCount = snapshot.tacticalSuperWeapons
+              ? Object.values(snapshot.tacticalSuperWeapons).filter((st) => st.state === 'ready')
+                  .length
+              : 0;
+            const readySkillCount =
+              readySuperWeaponCount +
+              allLeftSkills.filter(
+                (ab) => ab.unlocked && ab.cooldownRemaining <= 0.05 && ab.canAfford,
+              ).length;
+            const hasTargetingActive = Boolean(
+              superweaponMode || radarTargetMode || activeAbilityTargetId,
+            );
+
+            return (
+              <div className="pointer-events-auto flex w-full flex-col gap-1.5">
+                <AnimatePresence initial={false}>
+                  {skillsDockExpanded && (
+                    <motion.div
+                      key="left-skills-panel"
+                      initial={{ opacity: 0, y: 12, scale: 0.98 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: 10, scale: 0.98 }}
+                      transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                      className="flex flex-col gap-1.5"
+                    >
+                      {/* Tactical Super Weapons (NUCLEAR · NUCLEUS · RADAR) */}
+                      {onTriggerSuperWeapon && snapshot.tacticalSuperWeapons && (
+                        <TacticalSuperWeaponPanel
+                          statuses={snapshot.tacticalSuperWeapons}
+                          superweaponMode={superweaponMode}
+                          radarTargetMode={radarTargetMode}
+                          onTriggerSuperWeapon={onTriggerSuperWeapon}
+                          align="left"
+                          fullWidth
+                        />
+                      )}
+
+                      {/* Faction Command Skills (F1–F2) & Map Control Skills (F3–F6) */}
+                      {allLeftSkills.length > 0 && (
+                        <div className="nw-hud-bevel-frame grid grid-cols-2 gap-1.5 rounded-xs p-2">
+                          {allLeftSkills.map((ab, idx) => {
+                            const spec = TACTICAL_ABILITY_MAP[ab.abilityId];
+                            if (!spec) return null;
+                            const isTargeting = activeAbilityTargetId === ab.abilityId;
+                            const ready =
+                              ab.unlocked && ab.cooldownRemaining <= 0.05 && ab.canAfford;
+                            const isMapControl = spec.kind === 'map_control';
+                            return (
+                              <button
+                                key={ab.abilityId}
+                                type="button"
+                                onClick={() => {
+                                  if (!onActivateAbility) return;
+                                  if (!ready) {
+                                    triggerErrorFlash(`left_skill_${idx}`);
+                                    return;
+                                  }
+                                  onActivateAbility(isTargeting ? null : ab.abilityId);
+                                }}
+                                onMouseEnter={() =>
+                                  setHoveredTip({
+                                    title: isMapControl
+                                      ? `${spec.nameTh} (Lv.${ab.upgradeLevel})`
+                                      : spec.nameTh,
+                                    hotkey: spec.hotkey,
+                                    description: spec.descriptionTh,
+                                    quantumCoreCost: spec.quantumCoreCost,
+                                    crystalCost: spec.nuclearCrystalCost,
+                                    requirement: !ab.unlocked
+                                      ? `ต้องสร้าง: ${BUILDING_TEMPLATES[spec.requiredBuilding].shortName}`
+                                      : ab.cooldownRemaining > 0.05
+                                        ? `คูลดาวน์ ${formatCooldownLongTh(ab.cooldownRemaining)}`
+                                        : !ab.canAfford
+                                          ? `ต้องการ ${spec.quantumCoreCost} Quantum Core`
+                                          : undefined,
+                                  })
+                                }
+                                onMouseLeave={() => setHoveredTip(null)}
+                                className={`flex cursor-pointer items-center justify-between gap-1.5 rounded-xs border px-2 py-1.5 text-left transition-all ${
+                                  isTargeting
+                                    ? 'nw-red-tab-active border-amber-300 text-white'
+                                    : ready
+                                      ? 'border-cyan-400/75 bg-[#091c34]/95 text-cyan-100 hover:border-cyan-200 hover:bg-[#102b4d]'
+                                      : 'border-slate-700/80 bg-[#060f1d]/85 text-slate-400 opacity-80'
+                                } ${errorFlashKey === `left_skill_${idx}` ? 'nw-anim-error' : ''}`}
+                              >
+                                <div className="flex min-w-0 items-center gap-1.5">
+                                  <Sparkles
+                                    className={`h-3.5 w-3.5 shrink-0 ${
+                                      isTargeting
+                                        ? 'text-amber-300'
+                                        : ready
+                                          ? 'text-cyan-300'
+                                          : 'text-slate-500'
+                                    }`}
+                                  />
+                                  <span className="truncate text-xs font-extrabold">
+                                    {spec.shortNameTh}
+                                  </span>
+                                </div>
+                                <div className="flex shrink-0 items-center gap-1 font-mono text-[10px] font-bold tabular-nums">
+                                  {ab.cooldownRemaining > 0.05 ? (
+                                    <span className="text-amber-300">
+                                      {formatCooldownCompact(ab.cooldownRemaining)}
+                                    </span>
+                                  ) : !ab.unlocked ? (
+                                    <span className="text-slate-500">ล็อก</span>
+                                  ) : (
+                                    <span className="rounded-xs bg-slate-950/80 px-1 py-0.5 text-cyan-200">
+                                      {spec.hotkey}
+                                    </span>
+                                  )}
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+
+                {/* Always-visible Toggle Strip directly above the 'ดูศัตรู' button */}
+                <div className="nw-hud-bevel-frame flex items-center justify-between gap-2 rounded-xs px-2.5 py-1">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <Sparkles
+                      className={`h-3.5 w-3.5 shrink-0 ${
+                        hasTargetingActive
+                          ? 'animate-pulse text-amber-300'
+                          : readySkillCount > 0
+                            ? 'text-cyan-300'
+                            : 'text-slate-400'
+                      }`}
+                    />
+                    <span className="truncate font-display text-xs font-black tracking-wide text-slate-100">
+                      แผงสกิลยุทธวิธี
+                    </span>
+                    {readySkillCount > 0 && (
+                      <span className="rounded-xs border border-emerald-400/60 bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[10px] font-black text-emerald-200 tabular-nums">
+                        พร้อม {readySkillCount}
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSkillsDockExpanded((v) => !v)}
+                    title={skillsDockExpanded ? 'ซ่อนแผงสกิลใช้งาน' : 'แสดงแผงสกิลใช้งาน'}
+                    className={`flex shrink-0 cursor-pointer items-center gap-1 rounded-xs border px-2 py-0.5 font-display text-xs font-extrabold transition-colors ${
+                      skillsDockExpanded
+                        ? 'border-sky-400/60 bg-[#0b1f38] text-sky-100 hover:border-cyan-300 hover:text-white'
+                        : 'border-amber-400/75 bg-amber-500/20 text-amber-200 hover:bg-amber-500/35 hover:text-white'
+                    }`}
+                  >
+                    {skillsDockExpanded ? (
+                      <>
+                        <ChevronDown className="h-3.5 w-3.5" />
+                        ซ่อนสกิล
+                      </>
+                    ) : (
+                      <>
+                        <ChevronUp className="h-3.5 w-3.5" />
+                        แสดงสกิล
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* ── BOTTOM-LEFT: EXTRA-LARGE READABLE COMMANDER / HOSTILE PROFILE & ARMY STATUS ── */}
+          <section
+            className={`${
+              portraitEntity.isHostile ? 'nw-hud-hostile-frame' : 'nw-hud-bevel-frame'
+            } pointer-events-auto relative flex h-[288px] w-full shrink-0 flex-col justify-between overflow-hidden rounded-xs p-3.5 transition-colors`}
+          >
+          <FactionCornerSvg
+            motif={portraitEntity.isHostile ? 'hostile' : factionTheme.techMotif}
+            accentHex={portraitEntity.isHostile ? '#fb7185' : factionTheme.accentHex}
+            secondaryHex={portraitEntity.isHostile ? '#ef4444' : factionTheme.secondaryHex}
+            size="lg"
+          />
+
+          {/* Top Technological Signature Strip & Mode Header (Friendly Commander vs Hostile Intel Lock) */}
+          <div className="relative z-20 flex flex-col gap-1">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <span
+                  className="h-3 w-3 shrink-0 rotate-45 border border-white/80"
+                  style={{
+                    backgroundColor: portraitEntity.isHostile
+                      ? portraitEntity.primaryHex
+                      : factionTheme.accentHex,
+                    boxShadow: `0 0 8px ${
+                      portraitEntity.isHostile ? '#ef4444' : factionTheme.accentHex
+                    }`,
+                  }}
+                />
+                <span
+                  className={`truncate font-display text-xs font-black tracking-wider uppercase ${
+                    portraitEntity.isHostile ? 'text-rose-300' : ''
+                  }`}
+                  style={portraitEntity.isHostile ? undefined : { color: factionTheme.accentHex }}
+                >
+                  {portraitEntity.isHostile
+                    ? `เป้าหมายศัตรู · ${portraitEntity.factionLabel}`
+                    : `${factionTheme.codeTag} · ${portraitEntity.factionLabel}`}
+                </span>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1.5">
+                {detectableEnemyTargets.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => handleCycleEnemyInspect(false)}
+                    title="คลิกเพื่อสแกนและดูโปรไฟล์/สถานะศัตรู (หรือคลิกตรงยูนิตศัตรูบนแผนที่)"
+                    className={`flex cursor-pointer items-center gap-1 rounded-xs border px-2 py-0.5 font-display text-xs font-extrabold transition-colors ${
+                      portraitEntity.isHostile
+                        ? 'border-rose-400 bg-rose-500/30 text-white hover:bg-rose-500/45'
+                        : 'border-rose-400/65 bg-rose-950/75 text-rose-100 hover:border-rose-300 hover:bg-rose-500/35 hover:text-white'
+                    }`}
+                  >
+                    <Radar className="h-3.5 w-3.5" />
+                    {portraitEntity.isHostile ? 'ศัตรูถัดไป' : `ดูศัตรู (${detectableEnemyTargets.length})`}
+                  </button>
+                )}
+                {portraitEntity.isHostile && (
+                  <button
+                    type="button"
+                    onClick={onClearSelection}
+                    title="กลับไปแสดงโปรไฟล์ผู้บัญชาการฝั่งเรา"
+                    className="flex cursor-pointer items-center gap-0.5 rounded-xs border border-sky-400/65 bg-[#081b33] px-2 py-0.5 font-display text-xs font-extrabold text-sky-100 hover:border-cyan-300 hover:text-white"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    ฝ่ายเรา
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <FactionTechStripSvg
+              motif={portraitEntity.isHostile ? 'hostile' : factionTheme.techMotif}
+              accentHex={portraitEntity.isHostile ? '#fb7185' : factionTheme.accentHex}
+              secondaryHex={portraitEntity.isHostile ? '#ef4444' : factionTheme.secondaryHex}
+            />
+          </div>
+
+          {/* Middle Section: Extra-Large 144×142 Armored Portrait + High-Readability Identity & Health */}
+          <div className="relative z-20 flex items-stretch gap-3">
+            <div
+              className="relative h-[142px] w-[144px] shrink-0 overflow-hidden rounded-xs border-2 bg-[#040c18]"
+              style={{
+                borderColor: portraitEntity.isHostile ? '#fb7185' : factionTheme.accentHex,
+                boxShadow: portraitEntity.isHostile
+                  ? 'inset 0 0 18px rgba(239, 68, 68, 0.35)'
+                  : `inset 0 0 18px ${factionTheme.accentHex}38`,
+              }}
+            >
+              {portrait3dInspect && portraitEntity.unitClassId ? (
+                <AnimatedUnitAction3D
+                  unitClassId={portraitEntity.unitClassId}
+                  primaryHex={portraitEntity.primaryHex}
+                  actionMode={portraitEntity.hpRatio < 0.45 ? 'damaged' : 'idle'}
+                  className="h-full w-full"
+                />
+              ) : (
+                <StarCraftUnitPortrait
+                  profile={portraitEntity.profile}
+                  iconKey={portraitEntity.iconKey}
+                  primaryHex={portraitEntity.primaryHex}
+                  hpRatio={portraitEntity.hpRatio}
+                  actionMode={portraitEntity.hpRatio < 0.45 ? 'damaged' : 'idle'}
+                  size="hud"
+                />
+              )}
+              {portraitEntity.unitClassId && (
+                <button
+                  type="button"
+                  onClick={() => setPortrait3dInspect((v) => !v)}
+                  title="สลับภาพพอร์เทรต / โมเดล 3D"
+                  className="absolute top-1 right-1 z-20 flex cursor-pointer items-center gap-0.5 rounded-xs border border-white/50 bg-[#051224]/92 px-1.5 py-0.5 font-display text-[11px] font-bold text-white hover:bg-white/20"
+                >
+                  <Box className="h-3 w-3" />
+                  {portrait3dInspect ? '2D' : '3D'}
+                </button>
+              )}
+              {portraitEntity.isHostile && (
+                <div className="pointer-events-none absolute right-0 bottom-0 left-0 bg-gradient-to-t from-rose-950/95 via-rose-900/75 to-transparent px-1.5 py-0.5 text-center font-display text-[11px] font-black tracking-wider text-rose-200">
+                  HOSTILE LOCK
+                </div>
+              )}
+            </div>
+
+            {/* Identity, Live Status Readout & Circular Compass / Focus Button */}
+            <div className="flex min-w-0 flex-1 flex-col justify-between gap-1.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="truncate font-display text-xl leading-tight font-black tracking-wide text-white">
+                    {portraitEntity.title}
+                  </div>
+                  <div
+                    className={`mt-0.5 truncate text-base font-bold ${
+                      portraitEntity.isHostile ? 'text-rose-200' : 'text-sky-200'
+                    }`}
+                  >
+                    {portraitEntity.subtitle}
+                  </div>
+                  <div className="mt-1 truncate text-sm font-bold text-slate-100">
+                    สถานะ:{' '}
+                    <span
+                      className={
+                        portraitEntity.isHostile ? 'text-amber-300' : 'text-emerald-300'
+                      }
+                    >
+                      {portraitEntity.status}
+                    </span>
+                  </div>
+                </div>
+
+                {portraitEntity.isHostile ? (
+                  <button
+                    type="button"
+                    onClick={() => onNavigateTile(portraitEntity.col, portraitEntity.row)}
+                    title="เลื่อนกล้องไปยังตำแหน่งศัตรูนี้"
+                    className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full border-2 border-rose-400 bg-rose-950/90 text-rose-200 shadow-[0_0_14px_rgba(239,68,68,0.5)] transition-transform hover:scale-105 hover:border-rose-200 hover:text-white"
+                  >
+                    <Target className="h-5 w-5" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={cycleFormation}
+                    title={`เปลี่ยนรูปขบวนทัพ (ปัจจุบัน: ${
+                      FORMATION_LIST.find((f) => f.id === snapshot.activeFormation)?.labelTh ??
+                      'มาตรฐาน'
+                    })`}
+                    className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full border-2 bg-[#081c36] transition-transform hover:scale-105 hover:text-white"
+                    style={{
+                      borderColor: factionTheme.accentHex,
+                      color: factionTheme.accentHex,
+                      boxShadow: `0 0 12px ${factionTheme.accentHex}55`,
+                    }}
+                  >
+                    <Compass className="h-5 w-5" />
+                  </button>
+                )}
+              </div>
+
+              {/* AAA Futuristic Military Health & Shield Bar Widget */}
+              <AaaHealthBarWidget
+                hp={portraitEntity.hpCur}
+                maxHp={portraitEntity.hpMax}
+                shield={portraitEntity.shieldCur}
+                maxShield={portraitEntity.hasShield ? portraitEntity.shieldMax : 0}
+                affiliation={portraitEntity.isHostile ? 'enemy' : 'player'}
+                factionId={
+                  portraitEntity.isHostile && inspectedEnemyTeam
+                    ? inspectedEnemyTeam.factionId
+                    : playerTeam.factionId
+                }
+                hpLabel={portraitEntity.isHostile ? 'พลังชีวิตศัตรู' : 'พลังชีวิต (HP)'}
+                shieldLabel={
+                  portraitEntity.kind === 'commander'
+                    ? 'กำลังไฟฟ้า (MW)'
+                    : portraitEntity.kind === 'building' ||
+                        portraitEntity.kind === 'enemy_building'
+                      ? 'ความสมบูรณ์ (%)'
+                      : 'โล่พลังงาน (SHIELD)'
+                }
+                showShieldBar={portraitEntity.hasShield}
+                size="md"
+              />
+            </div>
+          </div>
+
+          {/* Bottom Row: Large High-Contrast Army Force Breakdown / Hostile Quick Stats + Action Buttons */}
+          <div className="relative z-20 flex items-center justify-between gap-2 border-t border-white/15 pt-2">
+            {portraitEntity.isHostile ? (
+              <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
+                <div className="flex items-center gap-3 font-mono text-sm text-rose-100 tabular-nums">
+                  {inspectedEnemyUnit ? (
+                    <>
+                      <span>
+                        เกราะ{' '}
+                        <strong className="text-white">
+                          {UNIT_TEMPLATES[inspectedEnemyUnit.classId].armor +
+                            VETERANCY_TIERS[inspectedEnemyUnit.rank].armorBonus}
+                        </strong>
+                      </span>
+                      <span>
+                        โจมตี{' '}
+                        <strong className="text-amber-300">
+                          {Math.round(
+                            UNIT_TEMPLATES[inspectedEnemyUnit.classId].damage *
+                              VETERANCY_TIERS[inspectedEnemyUnit.rank].damageMultiplier,
+                          )}
+                        </strong>
+                      </span>
+                      <span>
+                        สังหาร <strong className="text-rose-300">{inspectedEnemyUnit.kills}</strong>
+                      </span>
+                    </>
+                  ) : inspectedEnemyBuilding ? (
+                    <>
+                      <span>
+                        เกราะ{' '}
+                        <strong className="text-white">
+                          {BUILDING_TEMPLATES[inspectedEnemyBuilding.typeId].armor}
+                        </strong>
+                      </span>
+                      <span>
+                        โจมตี{' '}
+                        <strong className="text-amber-300">
+                          {BUILDING_TEMPLATES[inspectedEnemyBuilding.typeId].damage}
+                        </strong>
+                      </span>
+                    </>
+                  ) : null}
+                </div>
+                {portraitEntity.unitClassId && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenUnitProfile(portraitEntity.unitClassId)}
+                    className="flex shrink-0 cursor-pointer items-center gap-1 rounded-xs border border-rose-400/75 bg-rose-500/25 px-2.5 py-1.5 font-display text-xs font-extrabold text-rose-100 hover:bg-rose-500/40"
+                  >
+                    <Eye className="h-4 w-4" />
+                    ข้อมูลเต็ม [U]
+                  </button>
+                )}
+              </div>
+            ) : (
+              <>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => onSetStance(UnitStance.Defensive)}
+                    title="สถานะป้องกัน (Defensive)"
+                    className={`nw-btn flex h-8 w-8 cursor-pointer items-center justify-center rounded-xs ${
+                      activeStance === UnitStance.Defensive
+                        ? 'nw-red-tab-active'
+                        : 'text-sky-200'
+                    }`}
+                  >
+                    <Shield className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onSetStance(UnitStance.Aggressive)}
+                    title="สถานะบุกโจมตี (Aggressive)"
+                    className={`nw-btn flex h-8 w-8 cursor-pointer items-center justify-center rounded-xs ${
+                      activeStance === UnitStance.Aggressive
+                        ? 'nw-red-tab-active'
+                        : 'text-sky-200'
+                    }`}
+                  >
+                    <Crosshair className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={cycleFormation}
+                    title="เปลี่ยนรูปขบวนทัพ"
+                    className="nw-btn flex h-8 w-8 cursor-pointer items-center justify-center rounded-xs text-sky-200"
+                  >
+                    <Move className="h-4 w-4" />
+                  </button>
+                </div>
+
+                {/* Live Army Force Breakdown (Extra Readable) */}
+                <div className="flex items-center gap-3 font-mono text-sm font-bold text-slate-100 tabular-nums">
+                  <span title="ทหารราบทั้งหมด">
+                    ราบ <strong className="text-base text-white">{armyGroups.infantryCount}</strong>
+                  </span>
+                  <span title="ยานเกราะและรถถังทั้งหมด">
+                    ยาน{' '}
+                    <strong className="text-base" style={{ color: factionTheme.secondaryHex }}>
+                      {armyGroups.vehicleCount}
+                    </strong>
+                  </span>
+                  <span title="อากาศยานและโดรนทั้งหมด">
+                    บิน{' '}
+                    <strong className="text-base" style={{ color: factionTheme.accentHex }}>
+                      {armyGroups.airCount}
+                    </strong>
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => onOpenUnitProfile(portraitEntity.unitClassId)}
+                  className="nw-btn shrink-0 cursor-pointer rounded-xs px-2.5 py-1.5 font-display text-xs font-extrabold text-white"
+                  style={{ borderColor: factionTheme.accentHex }}
+                >
+                  โปรไฟล์ [U]
+                </button>
+              </>
+            )}
+          </div>
+          </section>
+        </div>
+
+        {/* ── BOTTOM-CENTER: CONTROL GROUPS (1-5+) & 2×5 UNIT SELECTION BAY ── */}
+        <section className="pointer-events-auto flex min-w-0 flex-1 max-w-[680px] flex-col">
+          {/* Trapezoidal Glowing Control Group Tabs with Vivid Red Active Selection Bar! */}
+          <div className="flex items-end justify-between gap-2 px-1">
+            <div className="flex items-end gap-1.5">
+              {[1, 2, 3, 4, 5].map((g) => {
+                const count = playerUnits.filter((u) => u.controlGroup === g).length;
+                const isSelectedGroup =
+                  count > 0 && selectedUnits.length > 0 && selectedUnits[0].controlGroup === g;
                 return (
                   <button
                     key={g}
+                    type="button"
                     onClick={(e) => (e.ctrlKey ? onAssignGroup(g) : onRecallGroup(g))}
-                    title={`กลุ่ม ${g} — คลิกเพื่อเรียก · Ctrl+คลิก หรือ Ctrl+${g} เพื่อบันทึก`}
-                    className={`flex h-6 min-w-[24px] cursor-pointer items-center justify-center gap-0.5 rounded-xs border px-1 font-display text-xs font-bold tabular-nums transition-colors ${
-                      count > 0
-                        ? 'border-[#35BFFF] bg-[#35BFFF]/20 text-[#00F0FF]'
-                        : 'border-[#35BFFF]/20 bg-[#0a1524] text-[#6d8099] hover:border-[#35BFFF]/50 hover:text-slate-100'
+                    title={`กลุ่มควบคุม ${g} — คลิกเพื่อเรียก · Ctrl+คลิก เพื่อบันทึก`}
+                    className={`nw-hud-group-tab flex h-8 min-w-[52px] cursor-pointer items-center justify-center gap-1 border-t border-x px-3 font-display text-base font-black tabular-nums ${
+                      isSelectedGroup
+                        ? 'nw-red-tab-active'
+                        : count > 0
+                          ? 'border-red-400/75 bg-[#2a0c14] text-rose-100 hover:bg-[#44121f]'
+                          : 'border-sky-400/35 bg-[#081629]/90 text-slate-200 hover:border-red-400/70 hover:text-white'
                     }`}
                   >
                     <span>{g}</span>
-                    {count > 0 && <span className="text-[10px] text-[#43E68B]">·{count}</span>}
+                    {count > 0 && <span className="text-xs font-bold text-amber-200">({count})</span>}
+                  </button>
+                );
+              })}
+              {[6, 7, 8, 9].map((g) => {
+                const count = playerUnits.filter((u) => u.controlGroup === g).length;
+                if (count === 0) return null;
+                return (
+                  <button
+                    key={g}
+                    type="button"
+                    onClick={(e) => (e.ctrlKey ? onAssignGroup(g) : onRecallGroup(g))}
+                    title={`กลุ่มควบคุม ${g}`}
+                    className="nw-hud-group-tab flex h-7 min-w-[34px] cursor-pointer items-center justify-center border-t border-x border-red-400/70 bg-[#2a0c14] px-2 font-display text-sm font-extrabold text-rose-100"
+                  >
+                    {g}
                   </button>
                 );
               })}
             </div>
 
-            <div className="flex items-center gap-1.5">
-              {/* Hybrid Tactical Formation Strip */}
-              <div className="flex items-center gap-1 border-r border-[#35BFFF]/25 pr-1.5">
-                <span className="font-display text-[10px] font-bold tracking-wider text-[#FFC247]">
-                  รูปขบวน
-                </span>
-                {FORMATION_LIST.map((fm) => (
-                  <button
-                    key={fm.id}
-                    onClick={() => onSetFormation(fm.id)}
-                    title={`${fm.labelTh} — ${fm.bonusTh}`}
-                    className={`cursor-pointer rounded-xs border px-1.5 py-0.5 text-[11px] font-bold transition-colors ${
-                      snapshot.activeFormation === fm.id
-                        ? 'border-[#FFC247] bg-[#FFC247]/20 text-[#FFC247]'
-                        : 'border-[#35BFFF]/20 bg-[#0a1524] text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    {fm.shortLabelTh}
-                  </button>
-                ))}
-              </div>
-              {(
-                [
-                  { id: UnitStance.Aggressive, label: 'รุก' },
-                  { id: UnitStance.Defensive, label: 'ป้องกัน' },
-                  { id: UnitStance.HoldFire, label: 'หยุดยิง' },
-                ] as const
-              ).map((st) => (
+            {/* Readable Formation & Stance Strip — Vivid Red Active Selection */}
+            <div className="mb-1 hidden items-center gap-1.5 lg:flex">
+              {FORMATION_LIST.map((fm) => (
                 <button
-                  key={st.id}
-                  onClick={() => onSetStance(st.id)}
-                  className={`cursor-pointer rounded-xs border px-2 py-0.5 text-xs font-bold transition-colors ${
-                    activeStance === st.id
-                      ? 'border-[#00F0FF] bg-[#00F0FF]/20 text-[#00F0FF]'
-                      : 'border-[#35BFFF]/20 bg-[#0a1524] text-slate-300 hover:text-white'
+                  key={fm.id}
+                  type="button"
+                  onClick={() => onSetFormation(fm.id)}
+                  title={`${fm.labelTh} — ${fm.bonusTh}`}
+                  className={`cursor-pointer rounded-xs border px-2 py-1 text-xs font-extrabold transition-colors ${
+                    snapshot.activeFormation === fm.id
+                      ? 'nw-red-tab-active'
+                      : 'border-sky-400/30 bg-[#071426]/90 text-slate-200 hover:border-red-400/70 hover:text-white'
                   }`}
                 >
-                  {st.label}
+                  {fm.shortLabelTh}
                 </button>
               ))}
+              {selectedUnits.length > 0 && (
+                <button
+                  type="button"
+                  onClick={onClearSelection}
+                  className="ml-1 cursor-pointer rounded-xs border border-red-400/65 bg-red-950/75 px-2.5 py-1 text-xs font-extrabold text-rose-100 hover:bg-red-700 hover:text-white"
+                >
+                  ยกเลิกเลือก
+                </button>
+              )}
             </div>
           </div>
 
-          {/* Center Body: Single Unit OR 3×6 (18-slot) Selected Unit Bay OR Building Status */}
-          <div className="flex min-h-0 flex-1 flex-col justify-between p-2">
-            {selectedUnits.length === 1 ? (
+          {/* Vivid Red Top Selection Indicator Bar over Unit Selection Bay */}
+          <div className="nw-red-select-bar flex items-center justify-between px-3 py-0.5 text-xs font-black">
+            <span>
+              {isInspectingHostile
+                ? 'กำลังตรวจสอบเป้าหมายศัตรู'
+                : selectedUnits.length > 0
+                  ? `แถบเลือกกองกำลัง (${selectedUnits.length} ยูนิต)`
+                  : selectedBuilding
+                    ? `อาคารที่เลือก: ${BUILDING_TEMPLATES[selectedBuilding.typeId].shortName}`
+                    : `ภาพรวมกองกำลังทั้งหมด (${playerUnits.length} ยูนิต)`}
+            </span>
+            <span className="font-mono text-[11px] opacity-95">
+              กด 1–5 เลือกกลุ่ม · Ctrl+1–5 บันทึกกลุ่ม
+            </span>
+          </div>
+
+          {/* Main Enlarged 2×5 Unit Selection / Army Bay / Single Unit / Building / Inspected Enemy Intel */}
+          <div
+            className={`${
+              isInspectingHostile ? 'nw-hud-hostile-frame' : 'nw-hud-bevel-frame'
+            } relative flex h-[178px] flex-col justify-between overflow-hidden rounded-xs p-2.5`}
+          >
+            <FactionCornerSvg
+              motif={isInspectingHostile ? 'hostile' : factionTheme.techMotif}
+              accentHex={isInspectingHostile ? '#fb7185' : factionTheme.accentHex}
+              secondaryHex={isInspectingHostile ? '#ef4444' : factionTheme.secondaryHex}
+              size="sm"
+            />
+            {inspectedEnemyUnit && inspectedEnemyTeam && inspectedEnemyFaction ? (
               (() => {
-                const u = selectedUnits[0];
+                const u = inspectedEnemyUnit;
                 const tpl = UNIT_TEMPLATES[u.classId];
                 const hpPct = Math.max(0, Math.min(100, (u.hp / Math.max(1, u.maxHp)) * 100));
-                const shPct =
-                  u.maxShield > 0
-                    ? Math.max(0, Math.min(100, (u.shield / u.maxShield) * 100))
-                    : 0;
                 const vet = VETERANCY_TIERS[u.rank];
                 const coverSpec = COVER_SPECS[u.cover];
-                const ammoPct =
-                  u.maxAmmo > 0 ? Math.max(0, Math.min(100, (u.ammo / u.maxAmmo) * 100)) : 100;
-                const fuelPct = Math.max(0, Math.min(100, (u.fuel / Math.max(1, u.maxFuel)) * 100));
+                const statusEffects: Array<{ label: string; tone: string }> = [];
+                if (u.empDebuffRemaining > 0) {
+                  statusEffects.push({
+                    label: `EMP ชะงัก (${Math.ceil(u.empDebuffRemaining)}s)`,
+                    tone: 'border-cyan-400/75 bg-cyan-500/20 text-cyan-200',
+                  });
+                }
+                if (tpl.canCloak) {
+                  statusEffects.push({
+                    label: 'พรางตัวเรดาร์',
+                    tone: 'border-purple-400/75 bg-purple-500/20 text-purple-200',
+                  });
+                }
+                if (hpPct < 40) {
+                  statusEffects.push({
+                    label: 'เสียหายหนัก',
+                    tone: 'border-rose-400/80 bg-rose-500/25 text-rose-200',
+                  });
+                }
+                statusEffects.push({
+                  label: `คำสั่ง: ${u.status}`,
+                  tone: 'border-amber-400/60 bg-amber-500/15 text-amber-200',
+                });
 
                 return (
-                  <div className="flex h-full flex-col justify-between gap-1">
+                  <div className="relative z-20 flex h-full flex-col justify-between gap-1.5">
                     <div className="flex items-center justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        {tpl.rosterCode && (
-                          <span className="rounded-xs border border-[#35BFFF]/45 bg-[#132438] px-1.5 py-0.5 font-display text-xs font-bold text-[#00F0FF]">
-                            {tpl.rosterCode}
-                          </span>
-                        )}
-                        <span className="truncate text-sm font-bold text-white">{tpl.name}</span>
+                      <div className="flex min-w-0 items-center gap-2">
                         <span
-                          className="shrink-0 rounded-xs border px-1.5 py-0.5 text-[11px] font-bold"
-                          style={{
-                            borderColor: `${coverSpec.badgeColor}88`,
-                            backgroundColor: `${coverSpec.badgeColor}1a`,
-                            color: coverSpec.badgeColor,
-                          }}
-                          title={coverSpec.labelTh}
+                          className="h-3 w-3 shrink-0 rotate-45 border border-white/80"
+                          style={{ backgroundColor: inspectedEnemyTeam.colorHex }}
+                        />
+                        <span className="truncate font-display text-base font-black text-white">
+                          {tpl.rosterCode ? `${tpl.rosterCode} · ` : ''}
+                          {tpl.name}
+                        </span>
+                        <span className="shrink-0 rounded-xs border border-rose-400/70 bg-rose-500/25 px-1.5 py-0.5 font-display text-[10px] font-bold text-rose-200">
+                          ศัตรู · {inspectedEnemyFaction.name}
+                        </span>
+                        <span className="shrink-0 text-xs font-bold" style={{ color: vet.colorHex }}>
+                          {vet.badgeGlyph} {vet.labelTh} ({u.kills})
+                        </span>
+                        <span
+                          className="hidden shrink-0 text-xs font-bold xl:inline"
+                          style={{ color: coverSpec.badgeColor }}
                         >
                           {coverSpec.shortLabelTh}
                         </span>
-                        {u.rank > 0 && (
-                          <span className="shrink-0 rounded-xs border border-[#FFC247]/60 bg-[#FFC247]/15 px-1.5 py-0.5 text-[11px] font-bold text-[#FFC247]">
-                            {vet.labelTh} · {u.kills}
-                          </span>
-                        )}
                       </div>
-                      <div className="flex shrink-0 items-center gap-1.5">
+
+                      <div className="flex shrink-0 items-center gap-1">
                         <button
-                          onClick={onResupplyUnits}
-                          className={`nw-btn flex cursor-pointer items-center gap-1 rounded-xs px-2 py-0.5 text-xs font-semibold ${
-                            u.isResupplying || ammoPct < 35 || fuelPct < 35
-                              ? 'border-[#FFC247] text-[#FFC247]'
-                              : 'text-slate-100'
-                          }`}
-                          title="ถอนกำลังกลับฐานเพื่อเติมกระสุนและเชื้อเพลิง (Logistics)"
+                          type="button"
+                          onClick={() => onNavigateTile(u.col, u.row)}
+                          className="flex cursor-pointer items-center gap-1 rounded-xs border border-rose-400/70 bg-rose-500/20 px-2 py-0.5 text-xs font-bold text-rose-100 hover:bg-rose-500/35"
                         >
-                          <Package className="h-3.5 w-3.5" />
-                          ส่งเสบียง
+                          <Target className="h-3.5 w-3.5" />
+                          โฟกัส
                         </button>
                         <button
+                          type="button"
                           onClick={() => onOpenUnitProfile(u.classId)}
-                          className="nw-btn flex cursor-pointer items-center gap-1 rounded-xs px-2 py-0.5 text-xs font-semibold text-[#00F0FF]"
-                          title="เปิดดูโปรไฟล์และเจนภาพยูนิตนี้"
+                          className="flex cursor-pointer items-center gap-1 rounded-xs border border-amber-400/60 bg-amber-500/15 px-2 py-0.5 text-xs font-bold text-amber-200 hover:bg-amber-500/30"
                         >
-                          <UserSquare2 className="h-3.5 w-3.5" />
+                          <Eye className="h-3.5 w-3.5" />
                           โปรไฟล์
                         </button>
-                        {u.hp < u.maxHp && tpl.category !== UnitCategory.Infantry && (
-                          <button
-                            onClick={() => onRepairUnit(u.id)}
-                            className={`nw-btn flex cursor-pointer items-center gap-1 rounded-xs px-2 py-0.5 text-xs font-semibold ${
-                              u.isRepairing ? 'border-[#43E68B] text-[#43E68B]' : 'text-slate-100'
-                            }`}
-                          >
-                            <Wrench className="h-3.5 w-3.5" />
-                            {u.isRepairing ? 'กำลังซ่อม' : 'ซ่อม'}
-                          </button>
-                        )}
                       </div>
                     </div>
 
-                    {/* Smooth Transition Health, Shield, Ammo & Fuel Tactical Bars */}
-                    <div className="grid grid-cols-4 gap-2">
-                      <div>
-                        <div className="mb-0.5 flex justify-between text-[11px]">
-                          <span className="font-semibold text-slate-200">เลือด (HP)</span>
-                          <span className="font-display font-bold text-[#FF1A2B] tabular-nums">
-                            {Math.ceil(u.hp)}/{u.maxHp}
-                          </span>
-                        </div>
-                        <div className="h-2.5 w-full overflow-hidden rounded-xs border border-[#FF1A2B]/65 bg-[#24060b]">
-                          <div
-                            className="h-full bg-gradient-to-r from-[#C9061D] via-[#FF1A2B] to-[#FF3D4E] shadow-[0_0_8px_rgba(255,26,43,0.7)] transition-all duration-200"
-                            style={{ width: `${hpPct}%` }}
-                          />
-                        </div>
+                    {/* Enemy AAA Health & Shield Bars + Live Combat Status Badges */}
+                    <div className="grid grid-cols-12 items-center gap-2 text-[11px]">
+                      <div className="col-span-7">
+                        <AaaHealthBarWidget
+                          hp={u.hp}
+                          maxHp={u.maxHp}
+                          shield={u.shield}
+                          maxShield={u.maxShield}
+                          affiliation="enemy"
+                          factionId={inspectedEnemyTeam.factionId}
+                          hpLabel="พลังชีวิตศัตรู (HP)"
+                          shieldLabel="โล่พลังงาน"
+                          showShieldBar={u.maxShield > 0}
+                          size="md"
+                        />
                       </div>
-
-                      <div>
-                        <div className="mb-0.5 flex justify-between text-[11px]">
-                          <span className="text-slate-300">โล่พลังงาน</span>
-                          <span className="font-display font-bold text-[#00F0FF] tabular-nums">
-                            {u.maxShield > 0 ? `${Math.ceil(u.shield)}/${u.maxShield}` : '—'}
-                          </span>
-                        </div>
-                        <div className="h-2.5 w-full overflow-hidden rounded-xs border border-[#00F0FF]/30 bg-[#08121F]">
-                          <div
-                            className="h-full bg-[#00F0FF] transition-all duration-200"
-                            style={{ width: `${shPct}%` }}
-                          />
-                        </div>
-                      </div>
-
-                      <div>
-                        <div className="mb-0.5 flex justify-between text-[11px]">
-                          <span className="text-slate-300">กระสุน</span>
+                      <div className="col-span-5 flex flex-wrap items-center justify-end gap-1">
+                        {statusEffects.slice(0, 3).map((st) => (
                           <span
-                            className={`font-display font-bold tabular-nums ${
-                              ammoPct <= 25 ? 'text-[#FF425A]' : 'text-[#FFC247]'
-                            }`}
+                            key={st.label}
+                            className={`rounded-xs border px-1.5 py-0.5 text-[10px] font-bold ${st.tone}`}
                           >
-                            {u.maxAmmo > 0 ? `${Math.ceil(u.ammo)}/${u.maxAmmo}` : '—'}
+                            {st.label}
                           </span>
-                        </div>
-                        <div className="h-2.5 w-full overflow-hidden rounded-xs border border-[#FFC247]/35 bg-[#08121F]">
-                          <div
-                            className={`h-full transition-all duration-200 ${
-                              ammoPct <= 25 ? 'bg-[#FF425A]' : 'bg-[#FFC247]'
-                            }`}
-                            style={{ width: `${ammoPct}%` }}
-                          />
-                        </div>
-                      </div>
-
-                      <div>
-                        <div className="mb-0.5 flex justify-between text-[11px]">
-                          <span className="flex items-center gap-0.5 text-slate-300">
-                            <Fuel className="h-2.5 w-2.5 text-[#43E68B]" />
-                            เชื้อเพลิง
-                          </span>
-                          <span
-                            className={`font-display font-bold tabular-nums ${
-                              fuelPct <= 25 ? 'text-[#FF425A]' : 'text-[#43E68B]'
-                            }`}
-                          >
-                            {Math.round(fuelPct)}%
-                          </span>
-                        </div>
-                        <div className="h-2.5 w-full overflow-hidden rounded-xs border border-[#43E68B]/35 bg-[#08121F]">
-                          <div
-                            className={`h-full transition-all duration-200 ${
-                              fuelPct <= 25 ? 'bg-[#FF425A]' : 'bg-[#43E68B]'
-                            }`}
-                            style={{ width: `${fuelPct}%` }}
-                          />
-                        </div>
+                        ))}
                       </div>
                     </div>
 
-                    {/* Experience / Veterancy XP Bar + Live Status Effects & Special Ability Strip */}
-                    {(() => {
-                      const nextKills = getNextVeterancyKills(u.rank);
-                      const curFloor = vet.minKills;
-                      const xpPct =
-                        nextKills === null
-                          ? 100
-                          : Math.max(
-                              0,
-                              Math.min(
-                                100,
-                                ((u.kills - curFloor) / Math.max(1, nextKills - curFloor)) * 100,
-                              ),
-                            );
-                      const statusEffects: Array<{ label: string; color: string }> = [];
-                      if ((u.empDebuffRemaining ?? 0) > 0.05) {
-                        statusEffects.push({ label: 'ถูก EMP ชะงัก', color: '#f43f5e' });
-                      }
-                      if (tpl.canCloak) {
-                        statusEffects.push({ label: 'พรางตัวล่องหน', color: '#c084fc' });
-                      }
-                      if (u.isRepairing) {
-                        statusEffects.push({ label: 'กำลังซ่อมแซม', color: '#34d399' });
-                      }
-                      if (u.isResupplying) {
-                        statusEffects.push({ label: 'กำลังเติมเสบียง', color: '#fbbf24' });
-                      }
-                      if (ammoPct <= 25 && u.maxAmmo > 0) {
-                        statusEffects.push({ label: 'กระสุนใกล้หมด', color: '#f43f5e' });
-                      }
-                      if (fuelPct <= 25) {
-                        statusEffects.push({ label: 'เชื้อเพลิงต่ำ', color: '#fb923c' });
-                      }
-
-                      return (
-                        <div className="flex flex-wrap items-center justify-between gap-2 border border-sky-400/20 bg-[#07111e] px-2.5 py-1 font-mono text-[10px]">
-                          <div className="flex items-center gap-2">
-                            <span className="font-bold" style={{ color: vet.colorHex }}>
-                              ยศ: {vet.badgeGlyph} {vet.labelTh}
-                            </span>
-                            <div className="h-1.5 w-20 overflow-hidden bg-slate-900">
-                              <div
-                                className="h-full transition-all duration-200"
-                                style={{ width: `${xpPct}%`, backgroundColor: vet.colorHex }}
-                              />
-                            </div>
-                            <span className="text-slate-300 tabular-nums">
-                              {nextKills !== null ? `XP ${u.kills}/${nextKills}` : `MAX (${u.kills})`}
-                            </span>
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-2">
-                            {tpl.specialAbilityLabel && (
-                              <span className="font-bold text-cyan-300">
-                                สกิล: {tpl.specialAbilityLabel}
-                              </span>
-                            )}
-                            {statusEffects.map((ef) => (
-                              <span
-                                key={ef.label}
-                                className="font-bold"
-                                style={{ color: ef.color }}
-                              >
-                                · {ef.label}
-                              </span>
-                            ))}
-                          </div>
-                        </div>
-                      );
-                    })()}
-
-                    {/* 5-Column Stat Readout */}
-                    <div className="grid grid-cols-5 gap-2 rounded-xs border border-[#35BFFF]/20 bg-[#08121F] px-2.5 py-1 text-center">
+                    {/* 5-Column Hostile Combat Telemetry */}
+                    <div className="grid grid-cols-5 gap-2 rounded-xs border border-rose-400/30 bg-[#1a070c]/90 px-2.5 py-1 text-center">
                       <div>
-                        <div className="text-[11px] text-slate-300">เกราะ</div>
+                        <div className="text-[10px] text-rose-300/80">เกราะ</div>
                         <div className="font-display text-sm font-bold text-white tabular-nums">
                           {tpl.armor + vet.armorBonus}
                         </div>
                       </div>
                       <div>
-                        <div className="text-[11px] text-slate-300">โจมตี</div>
-                        <div className="font-display text-sm font-bold text-[#FFC247] tabular-nums">
+                        <div className="text-[10px] text-rose-300/80">โจมตี</div>
+                        <div className="font-display text-sm font-bold text-amber-300 tabular-nums">
                           {Math.round(tpl.damage * vet.damageMultiplier)}
                         </div>
                       </div>
                       <div>
-                        <div className="text-[11px] text-slate-300">ระยะยิง</div>
-                        <div className="font-display text-sm font-bold text-[#35BFFF] tabular-nums">
+                        <div className="text-[10px] text-rose-300/80">ระยะยิง</div>
+                        <div className="font-display text-sm font-bold text-sky-300 tabular-nums">
                           {tpl.attackRange}
                         </div>
                       </div>
                       <div>
-                        <div className="text-[11px] text-slate-300">ความเร็ว</div>
-                        <div className="font-display text-sm font-bold text-[#43E68B] tabular-nums">
+                        <div className="text-[10px] text-rose-300/80">ความเร็ว</div>
+                        <div className="font-display text-sm font-bold text-emerald-300 tabular-nums">
                           {tpl.speed.toFixed(1)}
                         </div>
                       </div>
                       <div>
-                        <div className="text-[11px] text-slate-300">อาวุธ</div>
-                        <div className="truncate text-xs font-semibold text-[#00F0FF]">
+                        <div className="text-[10px] text-rose-300/80">อาวุธ</div>
+                        <div className="truncate text-xs font-bold text-rose-200">
                           {tpl.weaponType}
                         </div>
                       </div>
@@ -2362,519 +2569,806 @@ export const DesktopRtsUi: React.FC<DesktopRtsUiProps> = ({
                   </div>
                 );
               })()
-            ) : selectedUnits.length > 1 ? (
-              /* EXACT 3×6 (18-SLOT) MULTI-UNIT SELECTION DISPLAY */
-              <div className="flex h-full flex-col justify-between gap-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-bold text-[#00F0FF]">
-                    กองกำลังที่เลือก ({selectedUnits.length} ยูนิต · ช่องแสดงผล 3×6)
-                  </span>
-                  <button
-                    onClick={onClearSelection}
-                    className="cursor-pointer text-sm text-slate-300 hover:text-white"
-                  >
-                    ยกเลิกทั้งหมด
-                  </button>
-                </div>
-                <div className="grid flex-1 grid-cols-6 grid-rows-3 gap-1">
-                  {UNIT_GRID_18_SLOTS.map((slotIdx) => {
-                    const u = selectedUnits[slotIdx];
-                    if (!u) {
-                      return (
-                        <div
-                          key={`empty-sel-${slotIdx}`}
-                          className="rounded-xs border border-[#35BFFF]/12 bg-[#07101c]/65"
-                        />
-                      );
-                    }
-                    const hpPct = Math.max(0, Math.min(100, (u.hp / Math.max(1, u.maxHp)) * 100));
-                    return (
-                      <button
-                        key={u.id}
-                        onClick={() => onSelectSingleUnit(u.id)}
-                        title={UNIT_TEMPLATES[u.classId].name}
-                        className="flex cursor-pointer flex-col items-center justify-between rounded-xs border border-[#35BFFF]/35 bg-[#08121F] p-0.5 hover:border-[#00F0FF]"
-                      >
-                        <NeonIconCanvas
-                          iconKey={u.classId}
-                          primaryHex={faction.primaryHex}
-                          className="h-9 w-full rounded-xs object-cover"
-                        />
-                        <div className="mt-0.5 h-2 w-full overflow-hidden rounded-[1px] border border-[#FF1A2B]/55 bg-[#24060b]">
-                          <div
-                            className="h-full bg-[#FF1A2B] shadow-[0_0_6px_rgba(255,26,43,0.7)] transition-all duration-200"
-                            style={{ width: `${hpPct}%` }}
-                          />
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            ) : selectedBuilding ? (
+            ) : inspectedEnemyBuilding && inspectedEnemyTeam && inspectedEnemyFaction ? (
               (() => {
-                const tpl = BUILDING_TEMPLATES[selectedBuilding.typeId];
-                const hpPct = Math.max(
-                  0,
-                  Math.min(100, (selectedBuilding.hp / Math.max(1, selectedBuilding.maxHp)) * 100),
-                );
+                const b = inspectedEnemyBuilding;
+                const tpl = BUILDING_TEMPLATES[b.typeId];
                 return (
-                  <div className="flex h-full flex-col justify-between">
-                    <div className="flex items-start justify-between gap-3">
+                  <div className="relative z-20 flex h-full flex-col justify-between gap-1.5">
+                    <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-base font-bold text-white">
-                            {tpl.isWall && selectedBuilding.isGate
-                              ? 'ประตูอัตโนมัติ 3 ช่อง (Auto Gate)'
-                              : tpl.name}
-                          </span>
-                          {tpl.isWall && selectedBuilding.isGate && (
-                            <span
-                              className={`inline-flex items-center gap-1 rounded-xs border px-2 py-0.5 text-xs font-bold whitespace-nowrap ${
-                                selectedBuilding.gateLocked
-                                  ? 'border-[#FF425A]/75 bg-[#FF425A]/18 text-[#FF6B7E]'
-                                  : selectedBuilding.gateOpen
-                                    ? 'border-[#43E68B]/75 bg-[#43E68B]/18 text-[#43E68B]'
-                                    : 'border-[#00F0FF]/70 bg-[#00F0FF]/15 text-[#67e8f9]'
-                              }`}
-                            >
-                              {selectedBuilding.gateLocked
-                                ? 'ล็อกปิดถาวร · กั้นทุกฝ่าย'
-                                : selectedBuilding.gateOpen
-                                  ? 'อัตโนมัติ · กำลังเปิด'
-                                  : 'อัตโนมัติ · รอฝ่ายเราเข้าใกล้'}
-                            </span>
-                          )}
-                          {isMapControlBuilding(selectedBuilding.typeId) && (
-                            <span className="inline-flex items-center gap-1 rounded-xs border border-[#38BDF8]/70 bg-[#38BDF8]/15 px-2 py-0.5 font-display text-xs font-bold text-[#38BDF8]">
-                              Lv.{selectedBuilding.upgradeLevel ?? 1} / 3
-                            </span>
-                          )}
+                        <div className="flex items-center gap-2">
                           <span
-                            className={`inline-flex items-center gap-1 rounded-xs border px-2 py-0.5 font-display text-xs font-bold tabular-nums ${
-                              tpl.powerDelta > 0
-                                ? 'border-[#43E68B]/70 bg-[#43E68B]/15 text-[#43E68B]'
-                                : 'border-[#35BFFF]/45 bg-[#35BFFF]/12 text-[#7dd3fc]'
-                            }`}
-                          >
-                            <Zap className="h-3 w-3" />
-                            {tpl.powerDelta > 0
-                              ? `กำลังผลิตไฟฟ้า +${tpl.powerDelta} MW`
-                              : `ใช้ไฟฟ้า ${tpl.powerDelta} MW`}
+                            className="h-3 w-3 shrink-0 rotate-45 border border-white/80"
+                            style={{ backgroundColor: inspectedEnemyTeam.colorHex }}
+                          />
+                          <span className="truncate font-display text-base font-black text-white">
+                            {tpl.name}
+                          </span>
+                          <span className="shrink-0 rounded-xs border border-rose-400/70 bg-rose-500/25 px-1.5 py-0.5 font-display text-[10px] font-bold text-rose-200">
+                            สิ่งปลูกสร้างศัตรู · {inspectedEnemyFaction.name}
                           </span>
                         </div>
-                        <div className="mt-0.5 text-sm leading-snug text-slate-300">
-                          {tpl.isWall && selectedBuilding.isGate
-                            ? 'ประตูเกราะอัตโนมัติ 3 ช่อง — เปิด-ปิดอัตโนมัติเมื่อฝ่ายเราเข้าใกล้ และกั้นข้าศึก (กด G หรือดับเบิลคลิกเพื่อล็อกปิด/ปลดล็อก)'
-                            : tpl.description}
+                        <div className="mt-0.5 truncate text-xs text-rose-100/85">
+                          {tpl.description}
                         </div>
                       </div>
-                      {selectedBuilding.team === PLAYER_TEAM && (
-                        <div className="flex shrink-0 flex-wrap items-center gap-2">
-                          {isMapControlBuilding(selectedBuilding.typeId) &&
-                            selectedBuilding.isComplete &&
-                            (selectedBuilding.upgradeLevel ?? 1) < 3 &&
-                            onUpgradeMapControlBuilding && (() => {
-                              const nextLv = ((selectedBuilding.upgradeLevel ?? 1) + 1) as 2 | 3;
-                              const nextTier = MAP_CONTROL_UPGRADE_TIERS[nextLv - 1];
-                              const canAffordUp = econ.dataCores >= nextTier.dataCoreCost;
-                              return (
-                                <button
-                                  onClick={() => onUpgradeMapControlBuilding(selectedBuilding.id)}
-                                  className={`nw-btn flex cursor-pointer items-center gap-1.5 rounded-xs px-3 py-1.5 text-xs font-bold whitespace-nowrap ${
-                                    canAffordUp
-                                      ? 'border-[#38BDF8]/80 bg-[#38BDF8]/18 text-[#38BDF8]'
-                                      : 'border-slate-600 text-slate-400 opacity-65'
-                                  }`}
-                                  title={`อัปเกรด ${nextTier.labelTh} (เพิ่มระยะมองเห็น +${nextTier.visionBonus} และลดคูลดาวน์)`}
-                                >
-                                  <ArrowUpCircle className="h-4 w-4" />
-                                  อัปเกรด Lv.{nextLv} ({nextTier.dataCoreCost} DC)
-                                </button>
-                              );
-                            })()}
-                          {tpl.isWall && selectedBuilding.isComplete && !selectedBuilding.isGate && (
-                            <button
-                              onClick={() => onConvertWallToGate(selectedBuilding.id)}
-                              className="nw-btn flex cursor-pointer items-center gap-1.5 rounded-xs border-[#00F0FF]/70 px-3 py-1.5 text-sm font-semibold whitespace-nowrap text-[#00F0FF]"
-                            >
-                              <DoorClosed className="h-4 w-4" />
-                              ปรับเป็นประตู 3 ช่อง [G]
-                            </button>
-                          )}
-                          {tpl.isWall && selectedBuilding.isComplete && selectedBuilding.isGate && (
-                            <>
-                              <button
-                                onClick={() => onToggleWallGate(selectedBuilding.id)}
-                                className={`flex cursor-pointer items-center gap-1.5 rounded-xs border px-3 py-1.5 text-sm font-bold whitespace-nowrap transition-colors ${
-                                  selectedBuilding.gateLocked
-                                    ? 'border-[#43E68B]/80 bg-[#43E68B]/18 text-[#43E68B] hover:bg-[#43E68B]/30'
-                                    : 'border-[#FFC247]/80 bg-[#FFC247]/18 text-[#FFC247] hover:bg-[#FFC247]/30'
-                                }`}
-                              >
-                                {selectedBuilding.gateLocked ? (
-                                  <>
-                                    <DoorOpen className="h-4 w-4" />
-                                    เปิดโหมดอัตโนมัติ [G]
-                                  </>
-                                ) : (
-                                  <>
-                                    <DoorClosed className="h-4 w-4" />
-                                    ล็อกปิดประตู [G]
-                                  </>
-                                )}
-                              </button>
-                              <button
-                                onClick={() => onConvertWallToGate(selectedBuilding.id)}
-                                className="nw-btn flex cursor-pointer items-center gap-1.5 rounded-xs px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap text-slate-200"
-                              >
-                                <Shield className="h-3.5 w-3.5" />
-                                กลับเป็นกำแพง
-                              </button>
-                            </>
-                          )}
-                          {selectedBuilding.hp < selectedBuilding.maxHp && (
-                            <button
-                              onClick={() => onRepairBuilding(selectedBuilding.id)}
-                              className={`nw-btn flex cursor-pointer items-center gap-1.5 rounded-xs px-3 py-1.5 text-sm font-semibold whitespace-nowrap ${
-                                selectedBuilding.isRepairing
-                                  ? 'border-[#43E68B] text-[#43E68B]'
-                                  : 'text-slate-100'
-                              }`}
-                            >
-                              <Wrench className="h-4 w-4" />
-                              {selectedBuilding.isRepairing ? 'กำลังซ่อม' : 'ซ่อมแซม'}
-                            </button>
-                          )}
-                          {selectedBuilding.typeId !== BuildingTypeId.CommandCore && (
-                            <button
-                              onClick={() => onSellBuilding(selectedBuilding.id)}
-                              className="flex cursor-pointer items-center gap-1.5 rounded-xs border border-[#FF425A]/60 bg-[#FF425A]/15 px-3 py-1.5 text-sm font-semibold whitespace-nowrap text-[#FF425A] hover:bg-[#FF425A]/30"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                              ขาย 50%
-                            </button>
-                          )}
-                        </div>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => onNavigateTile(b.col, b.row)}
+                        className="flex shrink-0 cursor-pointer items-center gap-1 rounded-xs border border-rose-400/70 bg-rose-500/20 px-2.5 py-1 text-xs font-bold text-rose-100 hover:bg-rose-500/35"
+                      >
+                        <Target className="h-3.5 w-3.5" />
+                        โฟกัสตำแหน่ง
+                      </button>
                     </div>
-                    <div className="space-y-1.5">
-                      {selectedBuilding.team === PLAYER_TEAM && (
-                        <div className="flex items-center justify-between rounded-xs border border-[#35BFFF]/25 bg-[#08121F] px-2.5 py-1 text-xs">
-                          <span className="flex items-center gap-1.5 font-semibold text-slate-200">
-                            <Zap
-                              className={`h-3.5 w-3.5 ${econ.lowPower ? 'text-[#FF425A]' : 'text-[#43E68B]'}`}
-                            />
-                            โครงข่ายไฟฟ้าฐาน (โรงไฟฟ้า {powerReactorCount} แห่ง)
-                          </span>
-                          <span
-                            className={`font-display font-bold tabular-nums ${
-                              econ.lowPower ? 'text-[#FF425A]' : 'text-[#43E68B]'
-                            }`}
-                          >
-                            ผลิต {econ.energyProduced} MW / ใช้ {econ.energyConsumed} MW (สุทธิ{' '}
-                            {netPower >= 0 ? `+${netPower}` : netPower} MW)
-                          </span>
-                        </div>
-                      )}
+
+                    <AaaHealthBarWidget
+                      hp={b.hp}
+                      maxHp={b.maxHp}
+                      affiliation="enemy"
+                      factionId={inspectedEnemyTeam.factionId}
+                      hpLabel={
+                        b.isComplete
+                          ? b.isRepairing
+                            ? 'กำลังซ่อมแซมโครงสร้างศัตรู'
+                            : 'ความทนทานโครงสร้างศัตรู'
+                          : `กำลังก่อสร้าง (${Math.round(b.buildProgress * 100)}%)`
+                      }
+                      showShieldBar={false}
+                      size="lg"
+                    />
+
+                    <div className="grid grid-cols-4 gap-2 rounded-xs border border-rose-400/30 bg-[#1a070c]/90 px-2.5 py-1 text-center">
                       <div>
-                        <div className="mb-1 flex justify-between text-xs">
-                          <span className="font-semibold text-slate-200">ความทนทานโครงสร้าง (HP)</span>
-                          <span className="font-display text-sm font-bold text-[#FF1A2B] tabular-nums">
-                            {Math.ceil(selectedBuilding.hp)} / {selectedBuilding.maxHp}
-                          </span>
+                        <div className="text-[10px] text-rose-300/80">เกราะ</div>
+                        <div className="font-display text-sm font-bold text-white tabular-nums">
+                          {tpl.armor}
                         </div>
-                        <div className="h-3.5 w-full overflow-hidden rounded-xs border border-[#FF1A2B]/65 bg-[#24060b]">
-                          <div
-                            className="h-full bg-gradient-to-r from-[#C9061D] via-[#FF1A2B] to-[#FF3D4E] shadow-[0_0_8px_rgba(255,26,43,0.7)] transition-all duration-200"
-                            style={{ width: `${hpPct}%` }}
-                          />
+                      </div>
+                      <div>
+                        <div className="text-[10px] text-rose-300/80">พลังยิง</div>
+                        <div className="font-display text-sm font-bold text-amber-300 tabular-nums">
+                          {tpl.damage}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] text-rose-300/80">ระยะป้องกัน</div>
+                        <div className="font-display text-sm font-bold text-sky-300 tabular-nums">
+                          {tpl.attackRange}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] text-rose-300/80">ขนาดฐาน</div>
+                        <div className="font-display text-sm font-bold text-rose-200 tabular-nums">
+                          {tpl.widthTiles}×{tpl.heightTiles}
                         </div>
                       </div>
                     </div>
                   </div>
                 );
               })()
-            ) : (
-              <div className="flex h-full flex-col justify-center gap-2">
-                <div className="font-display text-base font-bold tracking-wide text-[#35BFFF]">
-                  TACTICAL COMMAND READY · พร้อมสั่งการกองทัพ
-                </div>
-                <p className="text-sm leading-relaxed text-slate-200">
-                  <span className="font-bold text-[#00F0FF]">แผนที่ขวาบน</span> นำทางและปักหมุด ·{' '}
-                  <span className="font-bold text-[#FFC247]">แท็บ BUILD | ยูนิต/รถถัง (3×6)</span> ผลิตครบ 18 ยูนิต ·{' '}
-                  <span className="font-bold text-[#43E68B]">แผงคำสั่ง 3×3 ขวาล่าง</span> สั่งการและเปิดโปรไฟล์ [U]
-                </p>
-              </div>
-            )}
+            ) : selectedUnits.length === 1 ? (
+              (() => {
+                const u = selectedUnits[0];
+                const tpl = UNIT_TEMPLATES[u.classId];
+                const vet = VETERANCY_TIERS[u.rank];
+                const coverSpec = COVER_SPECS[u.cover];
+                const ammoPct =
+                  u.maxAmmo > 0 ? Math.max(0, Math.min(100, (u.ammo / u.maxAmmo) * 100)) : 100;
+                const fuelPct = Math.max(0, Math.min(100, (u.fuel / Math.max(1, u.maxFuel)) * 100));
+                const nextKills = getNextVeterancyKills(u.rank);
 
-            {/* Live Production Queue Strip */}
-            {activeJob && (
-              <div className="mt-2 flex items-center gap-3 rounded-xs border border-[#35BFFF]/35 bg-[#08121F] px-3 py-1.5">
-                <div className="min-w-[140px] flex-1">
-                  <div className="flex items-center justify-between text-sm">
-                    <span className="truncate font-semibold text-[#00F0FF]">
-                      กำลังผลิต: {UNIT_TEMPLATES[activeJob.unitClassId].name}
-                    </span>
-                    <span className="font-display font-bold text-[#FFC247] tabular-nums">
-                      {Math.ceil(activeJob.remainingTime)}s
-                    </span>
-                  </div>
-                  <div className="relative mt-1 h-2 w-full overflow-hidden rounded-xs bg-[#132438]">
-                    <div
-                      className="relative h-full overflow-hidden bg-[#35BFFF] transition-all duration-150"
-                      style={{
-                        width: `${Math.min(
-                          100,
-                          Math.max(
-                            0,
-                            ((activeJob.totalTime - activeJob.remainingTime) /
-                              Math.max(0.1, activeJob.totalTime)) *
-                              100,
-                          ),
-                        )}%`,
-                      }}
-                    >
-                      <div className="nw-progress-sweep absolute inset-y-0 w-1/3 bg-white/40" />
+                return (
+                  <div className="flex h-full flex-col justify-between gap-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className="truncate font-display text-base font-bold text-white">
+                          {tpl.rosterCode ? `${tpl.rosterCode} · ` : ''}
+                          {tpl.name}
+                        </span>
+                        <span
+                          className="shrink-0 text-xs font-bold"
+                          style={{ color: coverSpec.badgeColor }}
+                        >
+                          {coverSpec.shortLabelTh}
+                        </span>
+                        <span className="shrink-0 text-xs font-bold" style={{ color: vet.colorHex }}>
+                          {vet.badgeGlyph} {vet.labelTh} ({u.kills}
+                          {nextKills !== null ? `/${nextKills}` : ''})
+                        </span>
+                        {u.honorStatuses && u.honorStatuses.length > 0 && (
+                          <span
+                            className="hidden shrink-0 border px-1.5 py-0.5 font-mono text-[10px] font-bold xl:inline-block"
+                            style={{
+                              borderColor: `${UNIT_HONOR_STATUSES[u.honorStatuses[u.honorStatuses.length - 1]].badgeHex}80`,
+                              color: UNIT_HONOR_STATUSES[u.honorStatuses[u.honorStatuses.length - 1]].badgeHex,
+                            }}
+                          >
+                            {UNIT_HONOR_STATUSES[u.honorStatuses[u.honorStatuses.length - 1]].nameTh}
+                          </span>
+                        )}
+                        {u.honorMedals && u.honorMedals.length > 0 && (
+                          <div className="flex shrink-0 items-center gap-0.5">
+                            {u.honorMedals.slice(0, 4).map((mid) => {
+                              const medal = MILITARY_MEDAL_BY_ID[mid];
+                              if (!medal) return null;
+                              return (
+                                <span key={mid} title={`${medal.nameTh} (${medal.specialAbilityTh})`}>
+                                  <MilitaryMedalIcon2D medal={medal} size={20} />
+                                </span>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={onResupplyUnits}
+                          className="nw-btn flex cursor-pointer items-center gap-1 rounded-xs px-2 py-0.5 text-xs font-semibold text-amber-200"
+                        >
+                          <Package className="h-3.5 w-3.5" />
+                          เสบียง
+                        </button>
+                        {u.hp < u.maxHp && tpl.category !== UnitCategory.Infantry && (
+                          <button
+                            type="button"
+                            onClick={() => onRepairUnit(u.id)}
+                            className="nw-btn flex cursor-pointer items-center gap-1 rounded-xs px-2 py-0.5 text-xs font-semibold text-emerald-300"
+                          >
+                            <Wrench className="h-3.5 w-3.5" />
+                            ซ่อม
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* AAA Health/Shield Widget + Tactical Ammo & Fuel Bars */}
+                    <div className="grid grid-cols-12 items-end gap-2 text-[11px]">
+                      <div className="col-span-7">
+                        <AaaHealthBarWidget
+                          hp={u.hp}
+                          maxHp={u.maxHp}
+                          shield={u.shield}
+                          maxShield={u.maxShield}
+                          affiliation="player"
+                          factionId={playerTeam.factionId}
+                          hpLabel="พลังชีวิต (HP)"
+                          shieldLabel="โล่พลังงาน"
+                          showShieldBar={u.maxShield > 0}
+                          size="md"
+                        />
+                      </div>
+                      <div className="col-span-5 grid grid-cols-2 gap-1.5">
+                        <div>
+                          <div className="mb-0.5 flex justify-between">
+                            <span className="text-slate-300">กระสุน</span>
+                            <span className="font-display font-bold text-amber-300 tabular-nums">
+                              {u.maxAmmo > 0 ? `${Math.ceil(u.ammo)}/${u.maxAmmo}` : '—'}
+                            </span>
+                          </div>
+                          <div className="h-2 overflow-hidden rounded-xs border border-amber-400/35 bg-black/70">
+                            <div className="h-full bg-gradient-to-r from-amber-500 to-yellow-300" style={{ width: `${ammoPct}%` }} />
+                          </div>
+                        </div>
+                        <div>
+                          <div className="mb-0.5 flex justify-between">
+                            <span className="flex items-center gap-0.5 text-slate-300">
+                              <Fuel className="h-3 w-3 text-emerald-300" />
+                              น้ำมัน
+                            </span>
+                            <span className="font-display font-bold text-emerald-300 tabular-nums">
+                              {Math.round(fuelPct)}%
+                            </span>
+                          </div>
+                          <div className="h-2 overflow-hidden rounded-xs border border-emerald-400/35 bg-black/70">
+                            <div className="h-full bg-gradient-to-r from-emerald-500 to-teal-300" style={{ width: `${fuelPct}%` }} />
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* 5-Column Combat Telemetry */}
+                    <div className="grid grid-cols-5 gap-2 rounded-xs border border-sky-400/20 bg-[#05101f] px-2.5 py-1 text-center">
+                      <div>
+                        <div className="text-[10px] text-slate-400">เกราะ</div>
+                        <div className="font-display text-sm font-bold text-white tabular-nums">
+                          {tpl.armor + vet.armorBonus}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] text-slate-400">โจมตี</div>
+                        <div className="font-display text-sm font-bold text-amber-300 tabular-nums">
+                          {Math.round(tpl.damage * vet.damageMultiplier)}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] text-slate-400">ระยะยิง</div>
+                        <div className="font-display text-sm font-bold text-sky-300 tabular-nums">
+                          {tpl.attackRange}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] text-slate-400">ความเร็ว</div>
+                        <div className="font-display text-sm font-bold text-emerald-300 tabular-nums">
+                          {tpl.speed.toFixed(1)}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] text-slate-400">อาวุธ</div>
+                        <div className="truncate text-xs font-bold text-cyan-300">
+                          {tpl.weaponType}
+                        </div>
+                      </div>
                     </div>
                   </div>
-                </div>
-                <div className="flex items-center gap-1 overflow-x-auto">
-                  {snapshot.productionQueue.slice(0, 5).map((job) => (
+                );
+              })()
+            ) : selectedBuilding ? (
+              (() => {
+                const tpl = BUILDING_TEMPLATES[selectedBuilding.typeId];
+                const isMapCtrl = isMapControlBuilding(selectedBuilding.typeId);
+                const isRefinery = selectedBuilding.typeId === BuildingTypeId.CrystalRefinery;
+                const isPowerReactor = selectedBuilding.typeId === BuildingTypeId.PowerReactor;
+                const curLvl = selectedBuilding.upgradeLevel ?? 1;
+                const nextTier =
+                  isMapCtrl && curLvl < 3
+                    ? MAP_CONTROL_UPGRADE_TIERS[(curLvl + 1) as 2 | 3]
+                    : null;
+                const curRefTier = isRefinery ? REFINERY_UPGRADE_TIERS[curLvl - 1] : null;
+                const nextRefTier =
+                  isRefinery && selectedBuilding.isComplete && curLvl < 3
+                    ? REFINERY_UPGRADE_TIERS[curLvl]
+                    : null;
+                const factionReactorSpec = isPowerReactor
+                  ? FACTION_REACTOR_IDENTITIES[selectedBuilding.factionId]
+                  : null;
+                const curReactorTier = isPowerReactor
+                  ? POWER_REACTOR_UPGRADE_TIERS[curLvl - 1]
+                  : null;
+                const nextReactorTier =
+                  isPowerReactor && selectedBuilding.isComplete && curLvl < 3
+                    ? POWER_REACTOR_UPGRADE_TIERS[curLvl]
+                    : null;
+
+                return (
+                  <div className="flex h-full flex-col justify-between gap-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="truncate font-display text-base font-bold text-white">
+                          {tpl.isWall && selectedBuilding.isGate
+                            ? 'ประตูอัตโนมัติ 3 ช่อง (Auto Gate)'
+                            : isRefinery && curRefTier
+                              ? `${tpl.name} · Lv.${curLvl}`
+                              : isPowerReactor && factionReactorSpec
+                                ? `${factionReactorSpec.nameTh} · Tier ${curLvl}`
+                                : tpl.name}
+                        </div>
+                        <div className="truncate text-xs text-slate-300">
+                          {isRefinery && curRefTier
+                            ? curRefTier.summaryTh
+                            : isPowerReactor && curReactorTier && factionReactorSpec
+                              ? `${curReactorTier.effectSummaryTh} · ${factionReactorSpec.passiveBonusTh}`
+                              : tpl.description}
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 flex-wrap items-center gap-1">
+                        {tpl.isWall && selectedBuilding.isComplete && !selectedBuilding.isGate && (
+                          <button
+                            type="button"
+                            onClick={() => onConvertWallToGate(selectedBuilding.id)}
+                            className="nw-btn flex cursor-pointer items-center gap-1 rounded-xs border-cyan-400/60 px-2 py-1 text-xs font-bold text-cyan-200"
+                          >
+                            <DoorOpen className="h-3.5 w-3.5" />
+                            แปลงเป็นประตู
+                          </button>
+                        )}
+                        {tpl.isWall && selectedBuilding.isGate && (
+                          <button
+                            type="button"
+                            onClick={() => onToggleWallGate(selectedBuilding.id)}
+                            className="nw-btn flex cursor-pointer items-center gap-1 rounded-xs border-amber-400/60 px-2 py-1 text-xs font-bold text-amber-200"
+                          >
+                            {selectedBuilding.gateLocked ? (
+                              <DoorOpen className="h-3.5 w-3.5" />
+                            ) : (
+                              <DoorClosed className="h-3.5 w-3.5" />
+                            )}
+                            {selectedBuilding.gateLocked ? 'ปลดล็อกประตู' : 'ล็อกประตู'}
+                          </button>
+                        )}
+                        {nextRefTier && onUpgradeRefineryBuilding && (
+                          <button
+                            type="button"
+                            onClick={() => onUpgradeRefineryBuilding(selectedBuilding.id)}
+                            title={nextRefTier.summaryTh}
+                            className="nw-btn flex cursor-pointer items-center gap-1 rounded-xs border-emerald-400/70 bg-emerald-950/45 px-2.5 py-1 text-xs font-bold whitespace-nowrap text-emerald-200 hover:border-emerald-300 hover:text-white"
+                          >
+                            <ArrowUpCircle className="h-3.5 w-3.5" />
+                            อัปเกรด Lv.{nextRefTier.level} ({nextRefTier.creditCost} CR)
+                          </button>
+                        )}
+                        {nextReactorTier && onUpgradePowerReactorBuilding && (
+                          <button
+                            type="button"
+                            onClick={() => onUpgradePowerReactorBuilding(selectedBuilding.id)}
+                            title={nextReactorTier.effectSummaryTh}
+                            className="nw-btn flex cursor-pointer items-center gap-1 rounded-xs border-amber-400/70 bg-amber-950/45 px-2.5 py-1 text-xs font-bold whitespace-nowrap text-amber-200 hover:border-amber-300 hover:text-white"
+                          >
+                            <ArrowUpCircle className="h-3.5 w-3.5" />
+                            อัปเกรด Tier {nextReactorTier.level} ({nextReactorTier.creditCost} CR / {nextReactorTier.crystalCost} แร่)
+                          </button>
+                        )}
+                        {nextTier && onUpgradeMapControlBuilding && (
+                          <button
+                            type="button"
+                            onClick={() => onUpgradeMapControlBuilding(selectedBuilding.id)}
+                            className="nw-btn flex cursor-pointer items-center gap-1 rounded-xs border-sky-400/60 px-2 py-1 text-xs font-bold text-sky-200"
+                          >
+                            <ArrowUpCircle className="h-3.5 w-3.5" />
+                            อัปเกรด Lv.{curLvl + 1} ({nextTier.dataCoreCost} DC)
+                          </button>
+                        )}
+                        {selectedBuilding.hp < selectedBuilding.maxHp && (
+                          <button
+                            type="button"
+                            onClick={() => onRepairBuilding(selectedBuilding.id)}
+                            className="nw-btn flex cursor-pointer items-center gap-1 rounded-xs px-2 py-1 text-xs font-bold text-emerald-300"
+                          >
+                            <Wrench className="h-3.5 w-3.5" />
+                            ซ่อม
+                          </button>
+                        )}
+                        {selectedBuilding.typeId !== BuildingTypeId.CommandCore && (
+                          <button
+                            type="button"
+                            onClick={() => onSellBuilding(selectedBuilding.id)}
+                            className="nw-btn flex cursor-pointer items-center gap-1 rounded-xs border-rose-500/50 px-2 py-1 text-xs font-bold text-rose-300"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            ขายคืน
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <AaaHealthBarWidget
+                      hp={selectedBuilding.hp}
+                      maxHp={selectedBuilding.maxHp}
+                      affiliation="player"
+                      factionId={playerTeam.factionId}
+                      hpLabel={
+                        selectedBuilding.isComplete
+                          ? 'ความแข็งแกร่งโครงสร้าง'
+                          : 'ความคืบหน้าการก่อสร้าง'
+                      }
+                      showShieldBar={false}
+                      size="lg"
+                    />
+                  </div>
+                );
+              })()
+            ) : (
+              /* 2×5 TACTICAL UNIT SELECTION & ARMY ROSTER GRID (EXACT MOCKUP LAYOUT!) */
+              <div className="grid h-full grid-cols-5 grid-rows-2 gap-1.5">
+                {UNIT_BAY_10_SLOTS.map((slotIdx) => {
+                  // Case A: Multi-unit selection (<= 10 individual units)
+                  if (selectedUnits.length > 1 && !selectedUnitGroups) {
+                    const u = selectedUnits[slotIdx];
+                    if (!u) {
+                      return (
+                        <div
+                          key={`empty-slot-${slotIdx}`}
+                          className="rounded-xs border border-sky-400/15 bg-[#05101e]/60"
+                        />
+                      );
+                    }
+                    const hpRatio = Math.max(0, Math.min(1, u.hp / Math.max(1, u.maxHp)));
+                    const hpPct = hpRatio * 100;
+                    const hpColors = resolveHealthBarColors('player', hpRatio);
+                    const shPct =
+                      u.maxShield > 0
+                        ? Math.max(0, Math.min(100, (u.shield / Math.max(1, u.maxShield)) * 100))
+                        : 0;
+                    return (
+                      <button
+                        key={u.id}
+                        type="button"
+                        onClick={() => onSelectSingleUnit(u.id)}
+                        title={UNIT_TEMPLATES[u.classId].name}
+                        className={`group relative flex cursor-pointer flex-col overflow-hidden rounded-xs border bg-[#07182e] p-0.5 hover:border-cyan-200 ${
+                          hpColors.isCritical
+                            ? 'nw-hp-critical-shell border-rose-500'
+                            : 'border-cyan-400/65'
+                        }`}
+                      >
+                        <NeonIconCanvas
+                          iconKey={u.classId}
+                          primaryHex={faction.primaryHex}
+                          className="min-h-0 flex-1 w-full rounded-xs object-cover"
+                        />
+                        {u.maxShield > 0 && (
+                          <div className="mt-0.5 h-1 w-full overflow-hidden rounded-[1px] bg-[#041326]">
+                            <div
+                              className="h-full"
+                              style={{
+                                width: `${shPct}%`,
+                                background: 'linear-gradient(90deg, #38BDF8, #BAE6FD)',
+                              }}
+                            />
+                          </div>
+                        )}
+                        <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-[1px] border border-white/15 bg-black/80">
+                          <div
+                            className="h-full transition-[width] duration-150"
+                            style={{
+                              width: `${hpPct}%`,
+                              background: `linear-gradient(90deg, ${hpColors.fillStartHex}, ${hpColors.fillEndHex})`,
+                              boxShadow: `0 0 6px ${hpColors.glowHex}`,
+                            }}
+                          />
+                        </div>
+                      </button>
+                    );
+                  }
+
+                  // Case B: Large Multi-unit selection (>10 grouped by class) OR Active Army Overview (0 selected)
+                  const groupList = selectedUnitGroups ?? armyGroups.groups;
+                  const grp = groupList[slotIdx];
+                  if (!grp) {
+                    return (
+                      <div
+                        key={`empty-army-${slotIdx}`}
+                        className="rounded-xs border border-sky-400/15 bg-[#05101e]/55"
+                      />
+                    );
+                  }
+                  const tpl = UNIT_TEMPLATES[grp.classId];
+                  const avgHpRatio = Math.max(
+                    0,
+                    Math.min(1, grp.totalHp / Math.max(1, grp.totalMaxHp)),
+                  );
+                  const avgHpPct = avgHpRatio * 100;
+                  const avgHpColors = resolveHealthBarColors('player', avgHpRatio);
+                  const isHighlighted = selectedUnits.some((u) => u.classId === grp.classId);
+
+                  return (
                     <button
-                      key={job.id}
-                      onClick={() => onCancelProduction(job.id)}
-                      title="คลิกยกเลิกคิว (คืนเครดิต 75%)"
-                      className="flex cursor-pointer items-center gap-1 rounded-xs border border-[#35BFFF]/35 bg-[#132438] px-2 py-0.5 font-display text-xs font-bold text-slate-100 hover:border-[#FF425A] hover:text-[#FF425A]"
+                      key={grp.classId}
+                      type="button"
+                      onClick={() => {
+                        if (onSelectUnitsByClass) {
+                          onSelectUnitsByClass(grp.classId);
+                        } else if ('firstId' in grp) {
+                          onSelectSingleUnit(grp.firstId);
+                        } else if ('unitIds' in grp && grp.unitIds[0]) {
+                          onSelectSingleUnit(grp.unitIds[0]);
+                        }
+                      }}
+                      title={`${tpl.name} (${grp.count} ยูนิต) — คลิกเพื่อเลือกกองกำลังทั้งหมดของประเภทนี้`}
+                      className={`group relative flex cursor-pointer flex-col overflow-hidden rounded-xs border p-0.5 transition-colors ${
+                        avgHpColors.isCritical
+                          ? 'nw-hp-critical-shell border-rose-500 bg-[#230910]'
+                          : isHighlighted
+                            ? 'nw-red-card-active'
+                            : 'border-sky-400/45 bg-[#07172b] hover:border-red-400'
+                      }`}
                     >
-                      {UNIT_TEMPLATES[job.unitClassId].rosterCode ??
-                        UNIT_TEMPLATES[job.unitClassId].name.slice(0, 6)}
-                      <X className="h-3.5 w-3.5" />
+                      <div className="relative min-h-0 flex-1 w-full overflow-hidden rounded-xs">
+                        <NeonIconCanvas
+                          iconKey={grp.classId}
+                          primaryHex={faction.primaryHex}
+                          className="h-full w-full object-cover"
+                        />
+                        <span className="absolute right-1 bottom-0.5 rounded-[2px] bg-black/70 px-1 font-display text-sm leading-tight font-black text-white tabular-nums">
+                          {grp.count}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-[1px] border border-white/15 bg-black/80">
+                        <div
+                          className="h-full transition-[width] duration-150"
+                          style={{
+                            width: `${avgHpPct}%`,
+                            background: `linear-gradient(90deg, ${avgHpColors.fillStartHex}, ${avgHpColors.fillEndHex})`,
+                            boxShadow: `0 0 6px ${avgHpColors.glowHex}`,
+                          }}
+                        />
+                      </div>
                     </button>
-                  ))}
-                </div>
+                  );
+                })}
               </div>
             )}
           </div>
         </section>
 
-        {/* ── 05 – UNIQUE ANIMATED COMM PORTRAIT + INTERACTIVE 360° 3D UNIT INSPECTOR ── */}
-        <section className="nw-module relative flex w-[206px] shrink-0 flex-col overflow-hidden rounded-xs">
-          <div className="flex items-center justify-between gap-1 border-b border-[#35BFFF]/25 bg-[#0e1b2d] px-2 py-1">
-            <span className="truncate font-display text-xs font-bold tracking-wider text-[#35BFFF]">
-              {portrait3dInspect && portraitEntity.unitClassId ? '3D INSPECT' : 'COMM-LINK'}
-            </span>
-            <div className="flex items-center gap-1">
-              {portraitEntity.unitClassId && (
-                <button
-                  type="button"
-                  onClick={() => setPortrait3dInspect((v) => !v)}
-                  className={`flex cursor-pointer items-center gap-0.5 rounded-xs border px-1.5 py-0.5 font-mono text-[10px] font-bold transition-colors ${
-                    portrait3dInspect
-                      ? 'border-amber-400 bg-amber-400/20 text-amber-200'
-                      : 'border-sky-400/45 bg-[#132438] text-sky-300 hover:border-sky-300'
-                  }`}
-                  title="สลับดูโมเดล 3D หมุน 360° แบบโต้ตอบได้"
-                >
-                  <Box className="h-3 w-3" />
-                  360°
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => onOpenUnitProfile(portraitEntity.unitClassId)}
-                className="cursor-pointer rounded-xs border border-[#35BFFF]/45 bg-[#132438] px-1.5 py-0.5 text-[11px] font-bold text-[#00F0FF] hover:border-[#00F0FF]"
-                title="เปิดโปรไฟล์ทีม 4 ฝ่าย ยูนิต 3D และเสียงพากย์ [U]"
-              >
-                โปรไฟล์
-              </button>
-            </div>
-          </div>
-          <div className="relative min-h-0 flex-1 bg-[#050b14]">
-            {portrait3dInspect && portraitEntity.unitClassId ? (
-              <AnimatedUnitAction3D
-                unitClassId={portraitEntity.unitClassId}
-                primaryHex={faction.primaryHex}
-                actionMode={hudVoiceState.actionMode}
-                interactive={true}
-                className="h-full w-full"
+        {/* ── BOTTOM-RIGHT: 2×4 COMMANDS & COMMAND SKILLS MATRIX ── */}
+        <section className="pointer-events-auto flex shrink-0 flex-col items-end">
+          {/* 2×4 Enlarged Metallic Command & Command Skills Card (High-Legibility + Vivid Red Active States) */}
+          <div className="nw-hud-bevel-frame relative grid h-[212px] w-[388px] grid-cols-4 grid-rows-2 gap-2 overflow-hidden rounded-xs p-2.5">
+            <FactionCornerSvg
+              motif={factionTheme.techMotif}
+              accentHex={factionTheme.accentHex}
+              secondaryHex={factionTheme.secondaryHex}
+              size="md"
+            />
+            <div className="pointer-events-none absolute inset-x-3 top-0 z-10">
+              <FactionTechStripSvg
+                motif={factionTheme.techMotif}
+                accentHex={factionTheme.accentHex}
+                secondaryHex={factionTheme.secondaryHex}
               />
-            ) : (
-              <StarCraftUnitPortrait
-                profile={portraitEntity.profile}
-                iconKey={portraitEntity.iconKey}
-                primaryHex={faction.primaryHex}
-                hpRatio={portraitEntity.hpRatio}
-                actionMode={hudVoiceState.actionMode}
-                forcedQuote={hudVoiceState.quote}
-                speechTriggerKey={hudVoiceState.key}
-                size="hud"
-                onPortraitSpeak={onPortraitSpeak}
-              />
-            )}
-          </div>
-          <div className="border-t border-[#35BFFF]/25 bg-[#0e1b2d] px-2 py-1 text-center">
-            <div className="truncate text-xs font-bold text-white">{portraitEntity.title}</div>
-            <div className="truncate text-[11px] text-[#00F0FF]">
-              {portrait3dInspect && portraitEntity.unitClassId
-                ? 'ลากเมาส์หมุน 360° · สกรอลล์ซูม'
-                : portraitEntity.profile.pilotNameTh}
             </div>
-          </div>
-        </section>
+            {/* 1. MOVE / RALLY */}
+            <button
+              type="button"
+              onClick={selectedUnits.length > 0 ? onPatrolUnits : onSetRallyPoint}
+              onMouseEnter={() =>
+                setHoveredTip({
+                  title: selectedUnits.length > 0 ? 'เคลื่อนที่ / ลาดตระเวน' : 'ตั้งจุดรวมพล',
+                  hotkey: 'M',
+                  description:
+                    selectedUnits.length > 0
+                      ? 'สั่งกองกำลังที่เลือกเคลื่อนที่และลาดตระเวนไปยังกึ่งกลางหน้าจอ'
+                      : 'ตั้งจุดรวมพลของโรงงานผลิตยูนิตที่ตำแหน่งกึ่งกลางหน้าจอปัจจุบัน',
+                })
+              }
+              onMouseLeave={() => setHoveredTip(null)}
+              className="nw-hud-cmd-tile flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xs text-sky-200 hover:text-white"
+            >
+              <Move className="h-7 w-7 drop-shadow-[0_0_8px_rgba(56,189,248,0.65)]" />
+              <span className="text-xs font-extrabold text-sky-100">เคลื่อนที่</span>
+            </button>
 
-        {/* ── 06 – CLASSIC 3×3 TACTICAL COMMAND CARD (Bottom-Right) ───────── */}
-        <section className="nw-module flex w-[318px] shrink-0 flex-col rounded-xs">
-          <div className="flex items-center justify-between border-b border-[#35BFFF]/25 bg-[#0e1b2d] px-2.5 py-1">
-            <span className="font-display text-xs font-bold tracking-wider text-[#35BFFF]">
-              COMMAND CARD · คำสั่งรบ
-            </span>
-            <span className="font-display text-[11px] text-slate-300">3×3 HOTKEYS</span>
-          </div>
+            {/* 2. ATTACK-MOVE [A] */}
+            <button
+              type="button"
+              onClick={onToggleAttackMove}
+              onMouseEnter={() =>
+                setHoveredTip({
+                  title: 'บุกโจมตี (Attack-Move)',
+                  hotkey: 'A',
+                  description: 'คลิกพิกัดบนแผนที่เพื่อให้กองทัพเคลื่อนที่และโจมตีศัตรูทุกรายที่พบ',
+                })
+              }
+              onMouseLeave={() => setHoveredTip(null)}
+              className={`nw-hud-cmd-tile flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xs ${
+                attackMoveMode
+                  ? 'nw-red-tab-active'
+                  : 'text-sky-200 hover:text-white'
+              }`}
+            >
+              <Crosshair className="h-7 w-7 drop-shadow-[0_0_8px_rgba(56,189,248,0.65)]" />
+              <span className="text-xs font-extrabold">บุกโจมตี</span>
+            </button>
 
-          <div className="grid flex-1 grid-cols-3 grid-rows-3 gap-1 p-1.5">
-            {[
-              {
-                id: 'move',
-                label: 'เคลื่อนที่',
-                en: 'MOVE',
-                key: 'M',
-                icon: Move,
-                color: '#35BFFF',
-                active: false,
-                desc: 'คลิกขวาบนแผนที่เพื่อเคลื่อนย้ายยูนิตที่เลือกไปยังตำแหน่งเป้าหมาย',
-                action: () => {
-                  if (selectedUnits.length === 0) triggerErrorFlash('move');
-                },
-              },
-              {
-                id: 'attack',
-                label: 'บุกโจมตี',
-                en: 'ATTACK MOVE',
-                key: 'Q',
-                icon: Swords,
-                color: '#FF425A',
-                active: attackMoveMode,
-                desc: 'สั่งเคลื่อนที่พร้อมโจมตีศัตรูทุกตัวที่พบในระยะยิง (ปุ่มลัด Q)',
-                action: () => onToggleAttackMove(),
-              },
-              {
-                id: 'defend',
-                label: 'อารักขา/ตั้งรับ',
-                en: 'GUARD',
-                key: 'G',
-                icon: Shield,
-                color: '#43E68B',
-                active: activeStance === UnitStance.Defensive,
-                desc: 'ตั้งรับอารักขาพื้นที่และยิงตอบโต้ศัตรูที่เข้ามาในระยะ',
-                action: () => onSetStance(UnitStance.Defensive),
-              },
-              {
-                id: 'patrol',
-                label: 'ลาดตระเวน',
-                en: 'PATROL',
-                key: 'P',
-                icon: Compass,
-                color: '#00F0FF',
-                active: false,
-                desc: 'ลาดตระเวนตรวจการณ์ไปยังตำแหน่งกล้องปัจจุบัน (ปุ่มลัด P)',
-                action: () => {
-                  if (selectedUnits.length === 0) triggerErrorFlash('patrol');
-                  else onPatrolUnits();
-                },
-              },
-              {
-                id: 'hold',
-                label: 'ตรึงกำลัง',
-                en: 'HOLD POSITION',
-                key: 'H',
-                icon: Hand,
-                color: '#FFC247',
-                active: activeStance === UnitStance.HoldFire,
-                desc: 'ตรึงกำลังอยู่กับที่ ไม่ไล่ตามเป้าหมาย',
-                action: () => onHoldPosition(),
-              },
-              {
-                id: 'stop',
-                label: 'หยุดคำสั่ง',
-                en: 'STOP',
-                key: 'X',
-                icon: OctagonX,
-                color: '#94A3B8',
-                active: false,
-                desc: 'ยกเลิกคำสั่งเคลื่อนที่และการโจมตีปัจจุบันทั้งหมด (ปุ่มลัด X)',
-                action: () => onStopUnits(),
-              },
-              {
-                id: 'repair',
-                label: 'ซ่อมแซม',
-                en: 'REPAIR',
-                key: 'E',
-                icon: Wrench,
-                color: '#43E68B',
-                active: repairMode,
-                desc: 'คลิกซ่อมแซมสิ่งปลูกสร้างหรือยานเกราะที่เสียหายโดยใช้เครดิต (ปุ่มลัด E)',
-                action: () => onToggleRepairMode(),
-              },
-              {
-                id: 'profile',
-                label: 'โปรไฟล์ยูนิต',
-                en: 'PROFILE',
-                key: 'U',
-                icon: UserSquare2,
-                color: '#00F0FF',
-                active: false,
-                desc: 'เปิดระบบโปรไฟล์ยูนิต ดูประวัติ เจนภาพ 3D ใหม่ทุกตัว และทดสอบบทพูด StarCraft',
-                action: () => onOpenUnitProfile(selectedUnits[0]?.classId),
-              },
-              {
-                id: 'ion',
-                label: `นิวเคลียร์ ${Math.round(snapshot.superweaponCharge * 100)}%`,
-                en: 'NUCLEAR STRIKE',
-                key: 'I',
-                icon: Flame,
-                color: nuclearSpec.accentHex,
-                active: superweaponMode,
-                desc: `${nuclearSpec.nameTh} (${nuclearSpec.quantumCoreCost} QC + ${nuclearSpec.nuclearCrystalCost} Nuclear Crystal)`,
-                action: () => {
-                  if (!nuclearReadyToFire) {
-                    triggerErrorFlash('ion');
-                    return;
-                  }
-                  onActivateSuperweapon();
-                },
-              },
-            ].map((cmd) => {
-              const Icon = cmd.icon;
+            {/* 3. STOP [S] */}
+            <button
+              type="button"
+              onClick={onStopUnits}
+              onMouseEnter={() =>
+                setHoveredTip({
+                  title: 'หยุดปฏิบัติการ (Stop)',
+                  hotkey: 'S',
+                  description: 'หยุดการเคลื่อนที่และยกเลิกคำสั่งปัจจุบันของยูนิตที่เลือกทั้งหมด',
+                })
+              }
+              onMouseLeave={() => setHoveredTip(null)}
+              className="nw-hud-cmd-tile flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xs text-sky-200 hover:text-white"
+            >
+              <Ban className="h-7 w-7 drop-shadow-[0_0_8px_rgba(56,189,248,0.65)]" />
+              <span className="text-xs font-extrabold text-sky-100">หยุด</span>
+            </button>
+
+            {/* 4. HOLD POSITION [H] */}
+            <button
+              type="button"
+              onClick={onHoldPosition}
+              onMouseEnter={() =>
+                setHoveredTip({
+                  title: 'ตรึงกำลังป้องกัน (Hold Position)',
+                  hotkey: 'H',
+                  description: 'สั่งกองกำลังยืนหยัดป้องกันตำแหน่งปัจจุบันโดยไม่ไล่ตามศัตรู',
+                })
+              }
+              onMouseLeave={() => setHoveredTip(null)}
+              className="nw-hud-cmd-tile flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xs text-sky-200 hover:text-white"
+            >
+              <Shield className="h-7 w-7 drop-shadow-[0_0_8px_rgba(56,189,248,0.65)]" />
+              <span className="text-xs font-extrabold text-sky-100">ตรึงกำลัง</span>
+            </button>
+
+            {/* 5. BUILD & PRODUCTION MENU [B] */}
+            <button
+              type="button"
+              onClick={() => openDrawerToTab('build')}
+              onMouseEnter={() =>
+                setHoveredTip({
+                  title: 'ก่อสร้างอาคารและผลิตกองทัพ',
+                  hotkey: 'B',
+                  description: 'เปิดแผงก่อสร้างฐานทัพขนาดใหญ่ ผลิตทหารราบ 60 หน่วย ยานเกราะ/อากาศยาน วิจัย และนิวเคลียร์',
+                })
+              }
+              onMouseLeave={() => setHoveredTip(null)}
+              className={`nw-hud-cmd-tile flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xs ${
+                (drawerOpen && drawerTab !== 'nuclear') || placementMode
+                  ? 'nw-red-tab-active'
+                  : 'text-sky-200 hover:text-white'
+              }`}
+            >
+              <Hammer className="h-7 w-7 drop-shadow-[0_0_8px_rgba(56,189,248,0.65)]" />
+              <span className="text-xs font-extrabold">ก่อสร้าง</span>
+            </button>
+
+            {/* 6. COMMAND SKILL 1 [F1] */}
+            {(() => {
+              const ab = factionSpecialAbilities[0];
+              const spec = ab ? TACTICAL_ABILITY_MAP[ab.abilityId] : null;
+              const isTargeting = Boolean(ab && activeAbilityTargetId === ab.abilityId);
+              const ready = Boolean(ab && ab.unlocked && ab.cooldownRemaining <= 0.05 && ab.canAfford);
               return (
                 <button
-                  key={cmd.id}
-                  onClick={cmd.action}
+                  type="button"
+                  onClick={() => {
+                    if (!ab || !onActivateAbility) {
+                      openDrawerToTab('units');
+                      return;
+                    }
+                    if (!ready) {
+                      triggerErrorFlash('skill_1');
+                      return;
+                    }
+                    onActivateAbility(isTargeting ? null : ab.abilityId);
+                  }}
                   onMouseEnter={() =>
-                    setHoveredTip({
-                      title: `${cmd.en} · ${cmd.label}`,
-                      hotkey: cmd.key,
-                      description: cmd.desc,
-                    })
+                    setHoveredTip(
+                      spec && ab
+                        ? {
+                            title: spec.nameTh,
+                            hotkey: spec.hotkey,
+                            description: spec.descriptionTh,
+                            quantumCoreCost: spec.quantumCoreCost,
+                            crystalCost: spec.nuclearCrystalCost,
+                            requirement: !ab.unlocked
+                              ? `ต้องสร้าง: ${BUILDING_TEMPLATES[spec.requiredBuilding].shortName}`
+                              : ab.cooldownRemaining > 0.05
+                                ? `คูลดาวน์ ${formatCooldownLongTh(ab.cooldownRemaining)}`
+                                : !ab.canAfford
+                                  ? `ต้องการ ${spec.quantumCoreCost} Quantum Core`
+                                  : undefined,
+                          }
+                        : {
+                            title: 'กำลังเสริมยุทธวิธี',
+                            description: 'เปิดแผงผลิตกองกำลังอากาศยานและยานเกราะ',
+                          },
+                    )
                   }
                   onMouseLeave={() => setHoveredTip(null)}
-                  className={`nw-btn relative flex cursor-pointer flex-col items-center justify-center rounded-xs px-1.5 py-1.5 text-center ${
-                    cmd.active ? 'border-[#00F0FF] bg-[#00F0FF]/18' : ''
-                  } ${errorFlashKey === cmd.id ? 'nw-anim-error' : ''}`}
+                  className={`nw-hud-cmd-tile relative flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xs ${
+                    isTargeting
+                      ? 'nw-red-tab-active'
+                      : ready
+                        ? 'border-cyan-300 text-cyan-100'
+                        : 'text-sky-200/75 opacity-80'
+                  } ${errorFlashKey === 'skill_1' ? 'nw-anim-error' : ''}`}
                 >
-                  <span className="absolute top-1 right-1.5 font-display text-xs font-bold text-[#35BFFF]">
-                    {cmd.key}
-                  </span>
-                  <Icon className="h-5 w-5" style={{ color: cmd.color }} />
-                  <span className="mt-1 text-[13px] font-bold leading-tight text-white">
-                    {cmd.label}
+                  <Plane className="h-7 w-7 drop-shadow-[0_0_8px_rgba(56,189,248,0.65)]" />
+                  <span className="max-w-full truncate px-1 text-xs font-extrabold tabular-nums">
+                    {ab && ab.cooldownRemaining > 0.05
+                      ? formatCooldownCompact(ab.cooldownRemaining)
+                      : spec?.shortNameTh ?? 'สกิล 1'}
                   </span>
                 </button>
               );
-            })}
+            })()}
+
+            {/* 7. COMMAND SKILL 2 [F2] — FIERY TACTICAL STRIKE */}
+            {(() => {
+              const ab = factionSpecialAbilities[1];
+              const spec = ab ? TACTICAL_ABILITY_MAP[ab.abilityId] : null;
+              const isTargeting = Boolean(ab && activeAbilityTargetId === ab.abilityId);
+              const ready = Boolean(ab && ab.unlocked && ab.cooldownRemaining <= 0.05 && ab.canAfford);
+              return (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!ab || !onActivateAbility) {
+                      onToggleRepairMode();
+                      return;
+                    }
+                    if (!ready) {
+                      triggerErrorFlash('skill_2');
+                      return;
+                    }
+                    onActivateAbility(isTargeting ? null : ab.abilityId);
+                  }}
+                  onMouseEnter={() =>
+                    setHoveredTip(
+                      spec && ab
+                        ? {
+                            title: spec.nameTh,
+                            hotkey: spec.hotkey,
+                            description: spec.descriptionTh,
+                            quantumCoreCost: spec.quantumCoreCost,
+                            crystalCost: spec.nuclearCrystalCost,
+                            requirement: !ab.unlocked
+                              ? `ต้องสร้าง: ${BUILDING_TEMPLATES[spec.requiredBuilding].shortName}`
+                              : ab.cooldownRemaining > 0.05
+                                ? `คูลดาวน์ ${formatCooldownLongTh(ab.cooldownRemaining)}`
+                                : !ab.canAfford
+                                  ? `ต้องการ ${spec.quantumCoreCost} Quantum Core`
+                                  : undefined,
+                          }
+                        : {
+                            title: 'ซ่อมแซมภาคสนาม',
+                            hotkey: 'R',
+                            description: 'ซ่อมแซมอาคารหรือยานเกราะที่เสียหาย',
+                          },
+                    )
+                  }
+                  onMouseLeave={() => setHoveredTip(null)}
+                  className={`nw-hud-cmd-tile-fire relative flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xs ${
+                    isTargeting
+                      ? 'nw-red-tab-active'
+                      : ready
+                        ? 'text-amber-100'
+                        : 'opacity-75 text-orange-200/80'
+                  } ${errorFlashKey === 'skill_2' ? 'nw-anim-error' : ''}`}
+                >
+                  <Swords className="h-7 w-7 text-amber-300 drop-shadow-[0_0_10px_rgba(251,146,60,0.85)]" />
+                  <span className="max-w-full truncate px-1 text-xs font-extrabold text-amber-100 tabular-nums">
+                    {ab && ab.cooldownRemaining > 0.05
+                      ? formatCooldownCompact(ab.cooldownRemaining)
+                      : spec?.shortNameTh ?? 'สกิล 2'}
+                  </span>
+                </button>
+              );
+            })()}
+
+            {/* 8. NUCLEAR SUPERWEAPON TAB & LAUNCH [I] */}
+            <button
+              type="button"
+              onClick={() => {
+                if (nuclearReadyToFire) {
+                  onActivateSuperweapon();
+                  return;
+                }
+                openDrawerToTab('nuclear');
+              }}
+              onMouseEnter={() =>
+                setHoveredTip({
+                  title: `แท็บนิวเคลียร์ · ${nuclearSpec.nameTh}`,
+                  hotkey: 'I',
+                  description: `${nuclearSpec.descriptionTh} (ชาร์จ ${Math.round(snapshot.superweaponCharge * 100)}% — คลิกเพื่อเปิดแท็บควบคุมนิวเคลียร์หรือยิงทันทีเมื่อพร้อม)`,
+                  quantumCoreCost: nuclearSpec.quantumCoreCost,
+                  crystalCost: nuclearSpec.nuclearCrystalCost,
+                  requirement: !snapshot.superweaponReady
+                    ? `ต้องสร้าง ${BUILDING_TEMPLATES[nuclearSpec.buildingTypeId].shortName} และรอชาร์จครบ 100%`
+                    : !canAffordNuclear
+                      ? `ต้องการ ${nuclearSpec.quantumCoreCost} Quantum Core + ${nuclearSpec.nuclearCrystalCost} Nuclear Crystal`
+                      : undefined,
+                })
+              }
+              onMouseLeave={() => setHoveredTip(null)}
+              className={`nw-hud-cmd-tile-fire relative flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xs ${
+                superweaponMode || (drawerOpen && drawerTab === 'nuclear')
+                  ? 'nw-red-tab-active ring-2 ring-amber-300'
+                  : nuclearReadyToFire
+                    ? 'nw-red-tab-active nw-anim-alert'
+                    : 'opacity-85'
+              } ${errorFlashKey === 'nuke_btn' ? 'nw-anim-error' : ''}`}
+            >
+              <Radiation className="h-7 w-7 text-yellow-200 drop-shadow-[0_0_12px_rgba(253,224,71,0.95)]" />
+              <span className="font-display text-xs font-black text-white tabular-nums">
+                นิวเคลียร์ {Math.round(snapshot.superweaponCharge * 100)}%
+              </span>
+            </button>
           </div>
         </section>
       </footer>
     </div>
+    </MotionConfig>
   );
 };

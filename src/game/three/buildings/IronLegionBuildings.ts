@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 import { BuildingTypeId } from '../../data/buildingTemplates';
+import { FactionId } from '../../data/factions';
+import { buildAdvancedMineralRefinery } from './AdvancedRefineryBuilder';
+import { buildFactionNuclearPowerPlant } from './AdvancedPowerPlantBuilder';
 import {
   BuildingBuildContext,
   buildFactionFortifiedWallAndGate,
@@ -73,72 +76,15 @@ export function buildIronLegionBuilding(typeId: BuildingTypeId, ctx: BuildingBui
       break;
     }
 
-    // 2. POWER REACTOR — Giant Hyperbolic Concrete Cooling Tower + Twin Blast-Furnace Smokestacks
+    // 2. OMEGA FUSION CORE — Heavy Robotic Armored Reactor & Plasma Turbine (Tier I-III)
     case BuildingTypeId.PowerReactor: {
-      addFactionPlinth(1.94, 1.94, neonAmber);
-      // Iconic Brutalist Hyperbolic Cooling Tower (left-rear)
-      addMesh(createHyperbolicTowerGeo(0.56, 0.36, 0.44, 1.52, 16), darkConcrete, -0.24, 0.24, -0.18);
-      addMesh(new THREE.TorusGeometry(0.44, 0.042, 8, 20), hazardSteel, -0.24, 1.74, -0.18).rotation.x = Math.PI / 2;
-      addMesh(new THREE.CylinderGeometry(0.36, 0.36, 0.08, 16), neonAmber, -0.24, 1.64, -0.18, group, false);
-      // Heavy armored furnace generator blockhouse (right-front)
-      addMesh(createTrapezoidBastionGeo(0.76, 0.62, 0.72, 1.18), archConcrete, 0.44, 0.24, 0.16);
-      // Twin riveted black iron smokestacks
-      for (const sz of [-0.34, 0.08]) {
-        addMesh(new THREE.CylinderGeometry(0.11, 0.15, 1.38, 10), gunmetalSteel, 0.56, 0.94, sz);
-        addMesh(new THREE.CylinderGeometry(0.13, 0.13, 0.08, 10), hazardSteel, 0.56, 1.46, sz);
-      }
-      // Spinning heavy industrial steel turbine flywheel
-      const turbineGroup = new THREE.Group();
-      turbineGroup.position.set(-0.24, 1.72, -0.18);
-      for (let i = 0; i < 4; i++) {
-        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.05, 0.1), brushedTitanium);
-        blade.rotation.y = (i * Math.PI) / 4;
-        turbineGroup.add(blade);
-      }
-      group.add(turbineGroup);
-      const counterRingGroup = new THREE.Group();
-      counterRingGroup.position.set(0.44, 1.06, 0.42);
-      const r = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.036, 6, 16), neonAmber);
-      r.rotation.x = Math.PI / 2;
-      counterRingGroup.add(r);
-      group.add(counterRingGroup);
-      const core = addMesh(new THREE.CylinderGeometry(0.16, 0.16, 0.24, 8), neonCyan, 0.44, 1.16, 0.42, group, false);
-      group.userData.bobPart = core;
-      group.userData.bobBaseY = 1.16;
-      group.userData.bobAmp = 0.05;
-      group.userData.spinPart = turbineGroup;
-      group.userData.counterSpinPart = counterRingGroup;
-      group.userData.emitSteam = true;
-      addVolumetricBeam(0.32, 0.18, 1.7, 2.35, pal.neonSecondary, 0.26);
+      buildFactionNuclearPowerPlant(FactionId.IronLegion, ctx);
       break;
     }
 
-    // 3. CRYSTAL REFINERY — Heavy Blast-Furnace Ore Smelter + Vertical Pile-Driver Crusher
+    // 3. ADVANCED MINERAL REFINERY — Heavy Mining Foundry Complex (3-Tier Expandable)
     case BuildingTypeId.CrystalRefinery: {
-      addFactionPlinth(1.94, 1.94, neonAmber);
-      addMesh(new THREE.BoxGeometry(1.58, 0.08, 0.72), apronDeck, 0, 0.26, 0.48);
-      // Heavy sloped iron blast-kiln block
-      addMesh(createTrapezoidBastionGeo(1.64, 1.38, 0.78, 0.88), darkConcrete, 0, 0.26, -0.34);
-      addMesh(new THREE.BoxGeometry(1.36, 0.16, 0.92), hazardSteel, 0, 0.62, -0.34);
-      // 3 tall riveted iron smelter chimneys along back ridge
-      for (const sx of [-0.54, 0, 0.54]) {
-        addMesh(new THREE.CylinderGeometry(0.11, 0.15, 1.18, 8), gunmetalSteel, sx, 1.24, -0.52);
-        addMesh(new THREE.CylinderGeometry(0.13, 0.13, 0.07, 8), neonAmber, sx, 1.76, -0.52, group, false);
-      }
-      // Heavy steel A-frame hydraulic ore crusher cage over front dock
-      for (const sx of [-0.46, 0.46]) {
-        addMesh(new THREE.BoxGeometry(0.16, 1.02, 0.16), gunmetalSteel, sx, 0.78, 0.34);
-      }
-      addMesh(new THREE.BoxGeometry(1.12, 0.16, 0.24), hazardSteel, 0, 1.28, 0.34);
-      const crusher = new THREE.Group();
-      crusher.position.set(0, 0.76, 0.34);
-      addMesh(new THREE.BoxGeometry(0.56, 0.28, 0.42), archConcrete, 0, 0, 0, crusher);
-      addMesh(new THREE.BoxGeometry(0.58, 0.07, 0.44), neonAmber, 0, -0.14, 0, crusher, false);
-      group.add(crusher);
-      group.userData.bobPart = crusher;
-      group.userData.bobBaseY = 0.76;
-      group.userData.bobAmp = 0.14;
-      group.userData.emitSteam = true;
+      buildAdvancedMineralRefinery(FactionId.IronLegion, ctx);
       break;
     }
 

@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 import { BuildingTypeId } from '../../data/buildingTemplates';
+import { FactionId } from '../../data/factions';
+import { buildAdvancedMineralRefinery } from './AdvancedRefineryBuilder';
+import { buildFactionNuclearPowerPlant } from './AdvancedPowerPlantBuilder';
 import {
   BuildingBuildContext,
   buildFactionFortifiedWallAndGate,
@@ -78,68 +81,15 @@ export function buildPhantomOrderBuilding(typeId: BuildingTypeId, ctx: BuildingB
       break;
     }
 
-    // 2. POWER REACTOR — Tri-Spire Dark Matter Obsidian Cage + Levitating Singularity Crystal
+    // 2. VOID PLASMA REACTOR — Floating Purple Plasma Core & Organic Containment Claws (Tier I-III)
     case BuildingTypeId.PowerReactor: {
-      addFactionPlinth(1.9, 1.9, neonCyan);
-      addMesh(createStealthHexGeo(0.74, 0.74, 0.28), darkConcrete, 0, 0.22, 0);
-      // 3 Tall razor-sharp triangular obsidian spires leaning inward like gothic claws
-      for (let i = 0; i < 3; i++) {
-        const a = (i * Math.PI * 2) / 3;
-        const claw = addMesh(new THREE.ConeGeometry(0.24, 1.72, 3), archConcrete, Math.cos(a) * 0.56, 1.02, Math.sin(a) * 0.56);
-        claw.rotation.y = -a;
-        claw.rotation.z = Math.cos(a) * 0.2;
-        claw.rotation.x = -Math.sin(a) * 0.2;
-        const vein = addMesh(new THREE.ConeGeometry(0.06, 1.48, 3), neonCyan, Math.cos(a) * 0.44, 1.02, Math.sin(a) * 0.44, group, false);
-        vein.rotation.z = Math.cos(a) * 0.2;
-        vein.rotation.x = -Math.sin(a) * 0.2;
-      }
-      const orb = addMesh(new THREE.OctahedronGeometry(0.26, 0), neonCyan, 0, 1.36, 0, group, false);
-      const turbineGroup = new THREE.Group();
-      turbineGroup.position.set(0, 1.36, 0);
-      const r1 = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.032, 6, 6), neonViolet);
-      r1.rotation.x = Math.PI * 0.34;
-      turbineGroup.add(r1);
-      group.add(turbineGroup);
-
-      const counterRingGroup = new THREE.Group();
-      counterRingGroup.position.set(0, 1.36, 0);
-      const r2 = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.026, 6, 6), neonCyan);
-      r2.rotation.x = -Math.PI * 0.38;
-      counterRingGroup.add(r2);
-      group.add(counterRingGroup);
-
-      group.userData.bobPart = orb;
-      group.userData.bobBaseY = 1.36;
-      group.userData.bobAmp = 0.09;
-      group.userData.spinPart = turbineGroup;
-      group.userData.counterSpinPart = counterRingGroup;
-      group.userData.emitSteam = true;
-      addVolumetricBeam(0.24, 0.1, 2.0, 2.2, pal.neonPrimary, 0.34);
+      buildFactionNuclearPowerPlant(FactionId.PhantomOrder, ctx);
       break;
     }
 
-    // 3. CRYSTAL REFINERY — Pointed Lancet Siphon Cloister + Floating Extraction Prism
+    // 3. ADVANCED MINERAL REFINERY — Quantum Mineral Processing Monolith (3-Tier Expandable)
     case BuildingTypeId.CrystalRefinery: {
-      addFactionPlinth(1.92, 1.92, neonViolet);
-      addMesh(createStealthHexGeo(0.72, 0.44, 0.08), apronDeck, 0, 0.22, 0.42);
-      // Angular rear gothic vault hall with twin razor crystal towers
-      addMesh(createStealthHexGeo(0.8, 0.48, 0.62), darkConcrete, 0, 0.24, -0.34);
-      for (const sx of [-0.52, 0.52]) {
-        const tower = addMesh(new THREE.ConeGeometry(0.22, 1.34, 4), archConcrete, sx, 0.92, -0.36);
-        tower.rotation.y = Math.PI / 4;
-        addMesh(new THREE.OctahedronGeometry(0.11, 0), neonGreen, sx, 1.62, -0.36, group, false);
-      }
-      // Pointed gothic arch extending forward over harvester dock
-      addMesh(createPointedArchGeo(0.68, 0.14, 1.16, 0.26), brushedTitanium, 0, 0.24, 0.32);
-      const crusher = new THREE.Group();
-      crusher.position.set(0, 0.78, 0.32);
-      addMesh(new THREE.OctahedronGeometry(0.22, 0), neonGreen, 0, 0, 0, crusher, false);
-      addMesh(new THREE.TorusGeometry(0.28, 0.028, 6, 6), neonCyan, 0, 0, 0, crusher, false).rotation.x = Math.PI / 2;
-      group.add(crusher);
-      group.userData.bobPart = crusher;
-      group.userData.bobBaseY = 0.78;
-      group.userData.bobAmp = 0.12;
-      group.userData.emitSteam = true;
+      buildAdvancedMineralRefinery(FactionId.PhantomOrder, ctx);
       break;
     }
 

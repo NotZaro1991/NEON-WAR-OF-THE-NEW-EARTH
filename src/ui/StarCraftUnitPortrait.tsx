@@ -1,13 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Radio, Scan, UserSquare2 } from 'lucide-react';
-import { RtsVoiceCategory, thaiRtsVoiceEngine } from '../game/audio/ThaiRtsVoiceEngine';
+import { Scan, Shield, UserSquare2 } from 'lucide-react';
 import { BUILDING_TEMPLATES, BuildingTypeId } from '../game/data/buildingTemplates';
+import { getUnitDossierVisual } from '../game/data/unitDossierAssets';
 import { PortraitMotionDNA, UnitProfileData } from '../game/data/unitProfiles';
-import { UnitClassId } from '../game/data/unitTemplates';
+import { UNIT_TEMPLATES, UnitClassId } from '../game/data/unitTemplates';
 import { StudioLightingPreset } from '../game/three/UnitPortraitStudio3D';
 import { AnimatedBuildingVisual } from './AnimatedBuildingVisual';
 import { AnimatedUnitAction3D, UnitActionAnimMode } from './AnimatedUnitAction3D';
-import { NeonIconCanvas, NeonIconKey } from './NeonIconCanvas';
+import { NeonIconKey } from './NeonIconCanvas';
 
 export type PortraitCameraView = 'pilot' | 'unit3d';
 
@@ -15,21 +15,16 @@ interface StarCraftUnitPortraitProps {
   profile: UnitProfileData;
   iconKey: NeonIconKey;
   primaryHex: string;
-  /** 0..1 health ratio; < 0.45 triggers StarCraft battle-damage static & red cockpit alarm */
+  /** 0..1 health ratio; < 0.45 triggers battle-damage alert overlay */
   hpRatio?: number;
-  /** Live tactical action state for StarCraft II comm monitor & 3D animation */
+  /** Live tactical action state for 2D/3D portrait viewer */
   actionMode?: UnitActionAnimMode;
-  /** Incremented or changed whenever unit receives a new order or combat event to trigger talking burst */
-  speechTriggerKey?: string | number;
-  /** Optional explicit quote to speak immediately */
-  forcedQuote?: string | null;
   /** Compact mode for bottom HUD vs large mode for Unit Profile Modal */
   size?: 'hud' | 'large';
-  /** Allow switching between Pilot Comm-Link and 3D Unit Holo-Cam */
+  /** Allow switching between 2D Illustrated Portrait and 3D Unit Holo-Cam */
   defaultView?: PortraitCameraView;
   studioPreset?: StudioLightingPreset;
   studioSeed?: number;
-  onPortraitSpeak?: (category?: RtsVoiceCategory, line?: string) => void;
 }
 
 interface SparkParticle {
@@ -256,34 +251,23 @@ export const StarCraftUnitPortrait: React.FC<StarCraftUnitPortraitProps> = ({
   primaryHex,
   hpRatio = 1,
   actionMode = 'idle',
-  speechTriggerKey,
-  forcedQuote,
   size = 'hud',
   defaultView = 'pilot',
-  studioPreset,
-  studioSeed,
-  onPortraitSpeak,
 }) => {
   const isBuildingKey = iconKey in BUILDING_TEMPLATES;
   const [viewMode, setViewMode] = useState<PortraitCameraView>(defaultView);
-  const [isTalking, setIsTalking] = useState(false);
-  const [activeQuote, setActiveQuote] = useState<string>('');
-  const [voiceCategoryIdx, setVoiceCategoryIdx] = useState(0);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
-  const talkingRef = useRef(false);
   const damagedRef = useRef(false);
   const actionModeRef = useRef<UnitActionAnimMode>(actionMode);
   const accentRef = useRef(primaryHex);
   const codeBadgeRef = useRef(profile.codeBadge);
   const viewModeRef = useRef<PortraitCameraView>(viewMode);
   const dnaRef = useRef<PortraitMotionDNA>(profile.motionDna);
-  const talkTimeoutRef = useRef<number | null>(null);
 
   const isDamaged = hpRatio < 0.45 || actionMode === 'damaged';
   const effectiveActionMode: UnitActionAnimMode = isDamaged ? 'damaged' : actionMode;
-  talkingRef.current = isTalking;
   damagedRef.current = isDamaged;
   actionModeRef.current = effectiveActionMode;
   accentRef.current = profile.accentHex || primaryHex;
@@ -291,39 +275,13 @@ export const StarCraftUnitPortrait: React.FC<StarCraftUnitPortraitProps> = ({
   viewModeRef.current = viewMode;
   dnaRef.current = profile.motionDna;
 
-  const resolvedPortraitSrc = profile.pilotPortraitSrc;
-
-  const triggerTalkBurst = (quoteText: string, durationMs = 2700) => {
-    setActiveQuote(quoteText);
-    setIsTalking(true);
-    if (talkTimeoutRef.current !== null) {
-      window.clearTimeout(talkTimeoutRef.current);
-    }
-    talkTimeoutRef.current = window.setTimeout(() => {
-      setIsTalking(false);
-    }, durationMs);
-  };
-
-  useEffect(() => {
-    const line = isDamaged ? profile.voiceLines.underFire : profile.voiceLines.ready;
-    setVoiceCategoryIdx(0);
-    triggerTalkBurst(line, 2300);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [profile.id]);
-
-  useEffect(() => {
-    if (forcedQuote) {
-      triggerTalkBurst(forcedQuote, 3100);
-    }
-  }, [forcedQuote, speechTriggerKey]);
-
-  useEffect(() => {
-    return () => {
-      if (talkTimeoutRef.current !== null) {
-        window.clearTimeout(talkTimeoutRef.current);
-      }
-    };
-  }, []);
+  const isUnitProfile = profile.id in UNIT_TEMPLATES;
+  const dossierVisual = isUnitProfile
+    ? getUnitDossierVisual(profile.id as UnitClassId, profile.factionId)
+    : null;
+  const resolvedPortraitSrc = dossierVisual?.artworkSrc || profile.pilotPortraitSrc;
+  const resolvedObjectPosition =
+    dossierVisual?.objectPosition ?? `50% ${profile.motionDna.focalYPercent}%`;
 
   // 60fps Unique Motion DNA Head Kinematics + Unique Cockpit Visor + Particles + Equalizer
   useEffect(() => {
@@ -340,35 +298,36 @@ export const StarCraftUnitPortrait: React.FC<StarCraftUnitPortraitProps> = ({
     const sparks: SparkParticle[] = [];
     let rafId = 0;
     let lastMs = performance.now();
+    let lastDrawMs = 0;
     let elapsed = 0;
+    const minFrameIntervalMs = size === 'hud' ? 84 : 42;
 
     const draw = (nowMs: number) => {
-      const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastMs) / 1000));
+      if (document.hidden || nowMs - lastDrawMs < minFrameIntervalMs) {
+        rafId = window.requestAnimationFrame(draw);
+        return;
+      }
+      lastDrawMs = nowMs;
+      const dt = Math.min(0.1, Math.max(0.001, (nowMs - lastMs) / 1000));
       lastMs = nowMs;
       elapsed += dt;
 
       const dna = dnaRef.current;
       const accent = accentRef.current;
-      const talking = talkingRef.current;
       const damaged = damagedRef.current;
 
-      // 0. Drive real-time mathematically unique StarCraft head-turn / breathing / talking transform
+      // 0. Drive real-time mathematically unique portrait breathing & subtle parallax transform
       if (imgRef.current && viewModeRef.current === 'pilot') {
         const t = elapsed + Math.abs(dna.phaseOffsetSec);
         const idleFreq = (Math.PI * 2) / Math.max(2.5, dna.idleDurationSec);
-        const talkFreq = (Math.PI * 2) / Math.max(0.35, dna.talkDurationSec);
 
         const lookYaw =
           Math.sin(t * idleFreq) * dna.yawDeg +
           Math.sin(t * idleFreq * 1.73) * (dna.yawDeg * 0.35);
-        const talkNod = talking ? Math.sin(t * talkFreq) * (dna.pitchDeg * 1.45) : 0;
-        const lookPitch = Math.cos(t * idleFreq * 0.85) * dna.pitchDeg + talkNod;
+        const lookPitch = Math.cos(t * idleFreq * 0.85) * dna.pitchDeg;
         const tx = Math.sin(t * idleFreq * 0.92) * dna.panX;
-        const ty =
-          Math.sin(t * idleFreq * 1.45) * dna.panY -
-          (talking ? Math.abs(Math.sin(t * talkFreq)) * 2.2 : 0);
-        const talkZoom = talking ? 0.032 + 0.014 * Math.abs(Math.sin(t * talkFreq)) : 0;
-        const sc = dna.baseScale + talkZoom + Math.sin(t * idleFreq * 1.2) * 0.014;
+        const ty = Math.sin(t * idleFreq * 1.45) * dna.panY;
+        const sc = dna.baseScale + Math.sin(t * idleFreq * 1.2) * 0.014;
         const sx = dna.mirrorX ? -sc : sc;
 
         imgRef.current.style.transform = `perspective(480px) translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0) scale(${sx.toFixed(3)}, ${sc.toFixed(3)}) rotateY(${lookYaw.toFixed(2)}deg) rotateX(${lookPitch.toFixed(2)}deg)`;
@@ -525,29 +484,6 @@ export const StarCraftUnitPortrait: React.FC<StarCraftUnitPortraitProps> = ({
       ctx.stroke();
       ctx.restore();
 
-      // 5. StarCraft Voice Transmission Audio Waveform Equalizer
-      const bars = size === 'large' ? Math.min(15, dna.eqBands + 2) : Math.min(12, dna.eqBands);
-      const barW = size === 'large' ? 3.2 : 2.3;
-      const barGap = size === 'large' ? 2.2 : 1.8;
-      const totalEqW = bars * (barW + barGap);
-      const eqStartX = w - totalEqW - 8;
-      const eqBaseY = h - (size === 'large' ? 38 : 25);
-
-      for (let i = 0; i < bars; i++) {
-        const wave = talking
-          ? 0.24 +
-            0.76 *
-              Math.abs(
-                Math.sin(elapsed * (13 + (dna.eqBands % 5)) + i * 1.15) *
-                  Math.cos(elapsed * 8.2 + i * 0.65),
-              )
-          : 0.1 + 0.15 * Math.abs(Math.sin(elapsed * 2.4 + i * 0.75 + dna.phaseOffsetSec));
-        const maxBarH = size === 'large' ? 24 : 14;
-        const bh = Math.max(2, wave * maxBarH);
-        ctx.fillStyle = damaged ? '#FF425A' : talking ? dna.secondaryGlowHex : `${accent}88`;
-        ctx.fillRect(eqStartX + i * (barW + barGap), eqBaseY - bh, barW, bh);
-      }
-
       if (viewModeRef.current === 'unit3d') {
         const cx = w * 0.5;
         const cy = h * 0.48;
@@ -562,12 +498,6 @@ export const StarCraftUnitPortrait: React.FC<StarCraftUnitPortraitProps> = ({
         ctx.restore();
       }
 
-      if (talking && Math.random() < 0.08) {
-        const gy = Math.random() * h;
-        ctx.fillStyle = `${dna.secondaryGlowHex}28`;
-        ctx.fillRect(0, gy, w, 1.5);
-      }
-
       rafId = window.requestAnimationFrame(draw);
     };
 
@@ -575,32 +505,10 @@ export const StarCraftUnitPortrait: React.FC<StarCraftUnitPortraitProps> = ({
     return () => window.cancelAnimationFrame(rafId);
   }, [size]);
 
-  const handleClickPortrait = () => {
-    const script = profile.voiceScript7;
-    const nextIdx = (voiceCategoryIdx + 1) % Math.max(1, script.length);
-    setVoiceCategoryIdx(nextIdx);
-    const entry = script[nextIdx] ?? {
-      category: 'select' as RtsVoiceCategory,
-      labelTh: 'ตอบรับคำสั่ง',
-      line: profile.voiceLines.ready,
-    };
-    triggerTalkBurst(entry.line, 2900);
-    thaiRtsVoiceEngine.speakUnitBattleVoice({
-      line: entry.line,
-      factionId: profile.factionId,
-      category: entry.category,
-      unitId: profile.id,
-      speakerNameTh: profile.pilotNameTh,
-      force: true,
-    });
-    onPortraitSpeak?.(entry.category, entry.line);
-  };
-
   return (
     <div
-      onClick={handleClickPortrait}
-      title={`คลิกเพื่อสื่อสารและฟังเสียงพูดภาษาไทย · ${profile.pilotNameTh}`}
-      className={`nw-portrait-scanlines group relative flex h-full w-full cursor-pointer flex-col overflow-hidden bg-[#060f1c] ${
+      title={profile.titleTh}
+      className={`nw-portrait-scanlines group relative flex h-full w-full flex-col overflow-hidden bg-[#060f1c] ${
         isDamaged ? 'nw-sc-damaged' : ''
       }`}
     >
@@ -622,7 +530,7 @@ export const StarCraftUnitPortrait: React.FC<StarCraftUnitPortraitProps> = ({
               referrerPolicy="no-referrer"
               draggable={false}
               style={{
-                objectPosition: `50% ${profile.motionDna.focalYPercent}%`,
+                objectPosition: resolvedObjectPosition,
                 willChange: 'transform',
               }}
               className="h-full w-full object-cover select-none"
@@ -633,11 +541,11 @@ export const StarCraftUnitPortrait: React.FC<StarCraftUnitPortraitProps> = ({
             ref={imgRef}
             key={`${profile.id}-${resolvedPortraitSrc.slice(-16)}`}
             src={resolvedPortraitSrc}
-            alt={profile.pilotNameTh}
+            alt={dossierVisual?.artworkAlt ?? profile.pilotNameTh}
             referrerPolicy="no-referrer"
             draggable={false}
             style={{
-              objectPosition: `50% ${profile.motionDna.focalYPercent}%`,
+              objectPosition: resolvedObjectPosition,
               willChange: 'transform',
             }}
             className="h-full w-full object-cover select-none"
@@ -655,25 +563,6 @@ export const StarCraftUnitPortrait: React.FC<StarCraftUnitPortraitProps> = ({
               primaryHex={primaryHex}
               actionMode={effectiveActionMode}
               className="h-full w-full"
-            />
-          </div>
-        )}
-
-        {/* Unique Mini Live 3D Unit Picture-in-Picture Badge (visible in Pilot mode so every single unit is 100% distinct!) */}
-        {viewMode === 'pilot' && !isBuildingKey && (
-          <div
-            className={`pointer-events-none absolute right-1.5 z-10 overflow-hidden rounded-xs border bg-[#060f1c]/90 shadow-md ${
-              size === 'large' ? 'bottom-12 h-14 w-14' : 'bottom-8 h-11 w-11'
-            }`}
-            style={{ borderColor: `${profile.motionDna.secondaryGlowHex}99` }}
-          >
-            <NeonIconCanvas
-              iconKey={iconKey}
-              primaryHex={primaryHex}
-              studioPreset={studioPreset}
-              studioSeed={studioSeed}
-              alt={profile.titleTh}
-              className="h-full w-full object-cover"
             />
           </div>
         )}
@@ -723,7 +612,7 @@ export const StarCraftUnitPortrait: React.FC<StarCraftUnitPortraitProps> = ({
           style={{ borderColor: `${profile.motionDna.secondaryGlowHex}cc` }}
         />
 
-        {/* Top-Left Live Transmission Status + Unique Motion DNA Badge */}
+        {/* Top-Left Unit Status + Profile Code Badge */}
         <div className="pointer-events-none absolute top-1.5 left-2 flex items-center gap-1.5 rounded-xs bg-[#060f1c]/88 px-2 py-0.5 font-display text-xs font-bold tracking-wider">
           <span
             className={
@@ -737,19 +626,17 @@ export const StarCraftUnitPortrait: React.FC<StarCraftUnitPortraitProps> = ({
             }
           >
             {isDamaged
-              ? 'ฉุกเฉิน'
+              ? 'เสียหาย'
               : effectiveActionMode === 'attack'
                 ? 'โจมตี'
                 : effectiveActionMode === 'defend'
                   ? 'ป้องกัน'
-                  : isTalking
-                    ? 'กำลังพูด'
-                    : 'สด'}
+                  : 'พร้อมรบ'}
           </span>
           <span className="text-[11px] text-slate-300">{profile.codeBadge}</span>
         </div>
 
-        {/* Mode Toggle Button (นักบิน / 3D เคลื่อนไหว / อาคาร) */}
+        {/* Mode Toggle Button (ภาพ 2D / 3D สด / อาคาร) */}
         <button
           type="button"
           onClick={(e) => {
@@ -759,11 +646,11 @@ export const StarCraftUnitPortrait: React.FC<StarCraftUnitPortraitProps> = ({
           title={
             isBuildingKey && profile.id.startsWith('building_')
               ? viewMode === 'pilot'
-                ? 'สลับเป็นกล้องสื่อสารเจ้าหน้าที่ฐาน'
-                : 'สลับกลับเป็นภาพจริงสิ่งก่อสร้างเคลื่อนไหว'
+                ? 'สลับเป็นภาพเจ้าหน้าที่ฐาน'
+                : 'สลับกลับเป็นภาพสิ่งก่อสร้าง'
               : viewMode === 'pilot'
-                ? 'สลับเป็นภาพเคลื่อนไหวยูนิต 3D สด'
-                : 'สลับเป็นจอสื่อสารนักบินสไตล์ StarCraft II'
+                ? 'สลับเป็นโมเดล 3D เคลื่อนไหว'
+                : 'สลับเป็นภาพโปรไฟล์ 2D เฉพาะตัวยูนิต'
           }
           className="absolute bottom-8 left-1.5 z-10 flex cursor-pointer items-center gap-1 rounded-xs border border-[#35BFFF]/45 bg-[#08121F]/92 px-2 py-0.5 font-display text-xs font-bold text-[#00F0FF] hover:border-[#00F0FF] hover:bg-[#132438]"
         >
@@ -787,24 +674,24 @@ export const StarCraftUnitPortrait: React.FC<StarCraftUnitPortraitProps> = ({
           ) : (
             <>
               <UserSquare2 className="h-3.5 w-3.5" />
-              นักบิน
+              ภาพ 2D
             </>
           )}
         </button>
 
-        {/* Bottom StarCraft Radio Subtitle Ticker */}
+        {/* Bottom Tactical Classification Strip (No voice quotes or speech subtitles) */}
         <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center gap-1.5 border-t border-[#35BFFF]/25 bg-[#060f1c]/94 px-2 py-1">
-          <Radio
+          <Shield
             className={`h-3.5 w-3.5 shrink-0 ${
-              isDamaged ? 'text-[#FF425A]' : isTalking ? 'text-[#00F0FF]' : 'text-slate-400'
+              isDamaged ? 'text-[#FF425A]' : 'text-[#00F0FF]'
             }`}
           />
           <span
             className={`truncate font-sans ${
               size === 'large' ? 'text-sm' : 'text-xs'
-            } ${isDamaged ? 'text-[#FF9aa8]' : isTalking ? 'text-[#E6F0FB]' : 'text-slate-300'}`}
+            } ${isDamaged ? 'text-[#FF9aa8]' : 'text-slate-200'}`}
           >
-            {activeQuote || profile.commChannel}
+            {profile.squadronTh}
           </span>
         </div>
       </div>

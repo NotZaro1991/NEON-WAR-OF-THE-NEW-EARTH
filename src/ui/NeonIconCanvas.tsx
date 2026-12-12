@@ -1,6 +1,6 @@
 import React, { useMemo, useSyncExternalStore } from 'react';
 import { BUILDING_TEMPLATES, BuildingTypeId } from '../game/data/buildingTemplates';
-import { FACTIONS } from '../game/data/factions';
+import { FACTIONS, FactionId } from '../game/data/factions';
 import { TECH_UPGRADES, TechUpgradeId } from '../game/data/techUpgrades';
 import { UNIT_TEMPLATES, UnitClassId } from '../game/data/unitTemplates';
 import {
@@ -9,6 +9,7 @@ import {
   StudioLightingPreset,
   subscribeStudioImages,
 } from '../game/three/UnitPortraitStudio3D';
+import { renderUniqueUnitPortraitDataUrl } from './UniqueUnitPortraitCanvas';
 
 export type NeonIconKey = BuildingTypeId | UnitClassId | TechUpgradeId | 'ion_strike';
 
@@ -1217,10 +1218,20 @@ export const NeonIconCanvas: React.FC<NeonIconCanvasProps> = ({
   );
 
   const src = useMemo(() => {
-    const isUnitOrBuilding = iconKey in UNIT_TEMPLATES || iconKey in BUILDING_TEMPLATES;
-    if (isUnitOrBuilding) {
+    if (iconKey in UNIT_TEMPLATES) {
+      const unitTpl = UNIT_TEMPLATES[iconKey as UnitClassId];
+      const matchedFaction = (Object.values(FACTIONS).find(
+        (f) => f.primaryHex.toLowerCase() === primaryHex.toLowerCase(),
+      )?.id ?? FactionId.NovaAlliance) as FactionId;
+      const portrait2d = renderUniqueUnitPortraitDataUrl(
+        iconKey,
+        unitTpl.factionOnly ?? matchedFaction,
+      );
+      if (portrait2d) return portrait2d;
+    }
+    if (iconKey in BUILDING_TEMPLATES) {
       const studio3d = renderUnitStudioPortrait(
-        iconKey as UnitClassId | BuildingTypeId,
+        iconKey as BuildingTypeId,
         primaryHex,
         studioPreset,
         studioSeed,

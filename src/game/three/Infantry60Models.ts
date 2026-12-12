@@ -8,6 +8,7 @@ import {
   createSculptedCuirassGeo,
 } from './MilitaryEngineeringKit';
 import { getUnitTechTextures, UnitTechSurfaceKind } from './UnitTechTextures';
+import { FACTION_ULTRA_STYLES } from './UltraUnitRigSystem';
 
 function hexStrToNum(hex: string): number {
   return parseInt(hex.replace('#', ''), 16) || 0x22d3ee;
@@ -87,41 +88,54 @@ export function buildInfantry60UnitModel(
         : 0x443970;
   const darkUnderHex = isXeno ? 0x132418 : 0x121926;
 
-  const techKind: UnitTechSurfaceKind = isXeno ? 'bio' : isVoid ? 'cyber' : 'armor';
+  const ultra = FACTION_ULTRA_STYLES[facId];
+  const techKind: UnitTechSurfaceKind = isXeno ? 'bio' : ultra.surfaceKind;
   const tech = getUnitTechTextures(techKind);
+  const nScale = isXeno ? 0.92 : ultra.normalScale;
   const techBaseProps = tech
     ? {
         map: tech.map,
-        bumpMap: tech.bumpMap,
-        bumpScale: isXeno ? 0.028 : 0.024,
+        normalMap: tech.normalMap,
+        normalScale: new THREE.Vector2(nScale, nScale),
         roughnessMap: tech.roughnessMap,
+        metalnessMap: tech.metalnessMap,
       }
     : {};
 
-  const armorMat = new THREE.MeshStandardMaterial({
+  const armorMat = new THREE.MeshPhysicalMaterial({
     color: primaryArmorHex,
-    roughness: isXeno ? 0.56 : isIron ? 0.44 : 0.32,
-    metalness: isXeno ? 0.18 : isIron ? 0.78 : 0.76,
+    roughness: isXeno ? 0.42 : ultra.roughness,
+    metalness: isXeno ? 0.24 : ultra.metalness,
+    clearcoat: isXeno ? 0.58 : ultra.clearcoat * 0.8,
+    clearcoatRoughness: isXeno ? 0.22 : ultra.clearcoatRoughness,
+    iridescence: isXeno ? 0.45 : ultra.iridescence,
+    iridescenceIOR: ultra.iridescenceIOR,
+    envMapIntensity: ultra.envMapIntensity,
     ...techBaseProps,
     ...(tech
       ? {
           emissive: teamColorNum,
           emissiveMap: tech.emissiveMap,
-          emissiveIntensity: isVoid ? 0.44 : isXeno ? 0.34 : 0.26,
+          emissiveIntensity: isVoid ? 0.52 : isXeno ? 0.4 : 0.32,
         }
       : {}),
   });
 
-  const plateMat = new THREE.MeshStandardMaterial({
+  const plateMat = new THREE.MeshPhysicalMaterial({
     color: secondaryArmorHex,
-    roughness: isXeno ? 0.34 : 0.24,
-    metalness: isXeno ? 0.26 : 0.84,
+    roughness: isXeno ? 0.28 : Math.max(0.14, ultra.roughness - 0.05),
+    metalness: isXeno ? 0.34 : Math.min(0.95, ultra.metalness + 0.08),
+    clearcoat: isXeno ? 0.72 : ultra.clearcoat,
+    clearcoatRoughness: isXeno ? 0.16 : ultra.clearcoatRoughness,
+    iridescence: isXeno ? 0.52 : ultra.iridescence,
+    iridescenceIOR: ultra.iridescenceIOR,
+    envMapIntensity: ultra.envMapIntensity * 1.08,
     ...techBaseProps,
     ...(tech
       ? {
           emissive: secondaryGlow,
           emissiveMap: tech.emissiveMap,
-          emissiveIntensity: isVoid ? 0.46 : 0.3,
+          emissiveIntensity: isVoid ? 0.54 : 0.36,
         }
       : {}),
   });
@@ -130,30 +144,40 @@ export function buildInfantry60UnitModel(
   const darkMat = new THREE.MeshStandardMaterial({
     color: darkUnderHex,
     roughness: 0.78,
-    metalness: isXeno ? 0.12 : 0.32,
+    metalness: isXeno ? 0.12 : 0.34,
   });
 
-  const servoMetal = new THREE.MeshStandardMaterial({
-    color: 0x64748b,
-    roughness: 0.28,
-    metalness: 0.9,
+  // Mirror-machined chrome / titanium hydraulic exo-joints
+  const servoMetal = new THREE.MeshPhysicalMaterial({
+    color: ultra.chromeTrimHex,
+    roughness: 0.12,
+    metalness: 0.96,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.06,
+    envMapIntensity: 1.54,
   });
 
-  const weaponMetal = new THREE.MeshStandardMaterial({
-    color: isXeno ? 0x295232 : 0x26344a,
-    roughness: 0.3,
-    metalness: isXeno ? 0.28 : 0.88,
+  const weaponMetal = new THREE.MeshPhysicalMaterial({
+    color: isXeno ? 0x295232 : 0x233044,
+    roughness: 0.24,
+    metalness: isXeno ? 0.32 : 0.9,
+    clearcoat: 0.65,
+    clearcoatRoughness: 0.14,
+    envMapIntensity: 1.38,
     ...techBaseProps,
   });
 
   const visorGlassMat = new THREE.MeshPhysicalMaterial({
     color: teamColorNum,
     emissive: teamColorNum,
-    emissiveIntensity: 0.92,
-    roughness: 0.08,
-    metalness: 0.25,
+    emissiveIntensity: 1.05,
+    roughness: 0.05,
+    metalness: 0.32,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.06,
+    clearcoatRoughness: 0.04,
+    iridescence: 0.65,
+    iridescenceIOR: 1.48,
+    envMapIntensity: 1.6,
   });
 
   const glowPrimary = new THREE.MeshStandardMaterial({

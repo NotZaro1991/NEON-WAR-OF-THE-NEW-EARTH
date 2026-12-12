@@ -13,7 +13,12 @@ import {
   TEAM_PALETTE,
 } from '../game/data/mapPresets';
 import { generateRandomMapSeed } from '../game/simulation/mapGenerator';
-import { AiDifficulty, GameModeId, MatchConfig } from '../game/simulation/types';
+import {
+  AiDifficulty,
+  AllianceGroupId,
+  GameModeId,
+  MatchConfig,
+} from '../game/simulation/types';
 
 interface LaunchOverlayProps {
   initialConfig: MatchConfig;
@@ -23,10 +28,22 @@ interface LaunchOverlayProps {
   onStartMatch: (config: MatchConfig) => void;
 }
 
+const ALLIANCE_NUMBERS: readonly AllianceGroupId[] = [1, 2, 3, 4, 5];
+const ALLIANCE_HEX: Record<AllianceGroupId, string> = {
+  1: '#38bdf8',
+  2: '#fb7185',
+  3: '#f59e0b',
+  4: '#c084fc',
+  5: '#34d399',
+};
+
 const DIFFICULTY_OPTIONS: ReadonlyArray<{ id: AiDifficulty; label: string; desc: string }> = [
-  { id: AiDifficulty.Standard, label: 'ปกติ', desc: 'จังหวะสมดุล เหมาะเริ่มต้นสร้างฐาน' },
-  { id: AiDifficulty.Hard, label: 'ยาก', desc: 'AI ขยายฐานไวและส่งกองทัพบุกต่อเนื่อง' },
-  { id: AiDifficulty.Brutal, label: 'โหดเหี้ยม', desc: 'สงครามเต็มรูปแบบ โจมตีรุนแรงทุกทิศทาง' },
+  { id: AiDifficulty.Recruit, label: '1. พลทหารใหม่', desc: 'Recruit · ตัดสินใจช้า เน้นป้องกันพื้นฐาน เหมาะมือใหม่' },
+  { id: AiDifficulty.Soldier, label: '2. ทหารแนวหน้า', desc: 'Soldier · บริหารเศรษฐกิจและแนวรบสมดุลมาตรฐาน' },
+  { id: AiDifficulty.Veteran, label: '3. ทหารผ่านศึก', desc: 'Veteran · ลาดตระเวนแก้ทางยูนิตและถอยร่นรวมพล' },
+  { id: AiDifficulty.Commander, label: '4. ผู้บัญชาการ', desc: 'Commander · วางแผน GOAP+HTN โอบล้อมและใช้นิวเคลียร์' },
+  { id: AiDifficulty.General, label: '5. นายพลยุทธศาสตร์', desc: 'General · ปรับ 10 หลักนิยมสงครามประสานหลายแนวรบ' },
+  { id: AiDifficulty.SupremeAI, label: '6. Supreme AI', desc: 'Hybrid Supreme AI · เรียนรู้ถาวร วิเคราะห์คู่ต่อสู้เต็มพิกัด' },
 ];
 
 export const LaunchOverlay: React.FC<LaunchOverlayProps> = ({
@@ -54,6 +71,45 @@ export const LaunchOverlay: React.FC<LaunchOverlayProps> = ({
     initialConfig.aiFactionMode,
   );
   const [difficulty, setDifficulty] = useState<AiDifficulty>(initialConfig.difficulty);
+  const [useAlliances, setUseAlliances] = useState<boolean>(
+    Boolean(initialConfig.teamAlliances && initialConfig.teamAlliances.length >= 2),
+  );
+  const [teamAlliances, setTeamAlliances] = useState<AllianceGroupId[]>(() => {
+    const out: AllianceGroupId[] = [];
+    for (let i = 0; i < MAX_TEAMS; i++) {
+      const existing = initialConfig.teamAlliances?.[i];
+      out.push(
+        existing && existing >= 1 && existing <= 5
+          ? existing
+          : (((i % 2) + 1) as AllianceGroupId),
+      );
+    }
+    return out;
+  });
+
+  const activeAlliances = teamAlliances.slice(0, teamCount);
+  const uniqueAllianceSides = new Set(activeAlliances).size;
+
+  const setTeamSide = (idx: number, side: AllianceGroupId) => {
+    setUseAlliances(true);
+    setTeamAlliances((prev) => prev.map((v, i) => (i === idx ? side : v)));
+  };
+
+  const applySkirmishAlliancePreset = (mode: 'ffa' | 2 | 4 | 5) => {
+    if (mode === 'ffa') {
+      setUseAlliances(false);
+      return;
+    }
+    setUseAlliances(true);
+    setTeamAlliances((prev) =>
+      prev.map((_, idx) => {
+        if (mode === 2) {
+          return (idx < Math.ceil(teamCount / 2) ? 1 : 2) as AllianceGroupId;
+        }
+        return (((idx % mode) + 1) as AllianceGroupId);
+      }),
+    );
+  };
 
   const rerollSeed = () => {
     setSeed(generateRandomMapSeed());
@@ -66,13 +122,18 @@ export const LaunchOverlay: React.FC<LaunchOverlayProps> = ({
       onStartMatch({ ...mission.config, playerTeamColorIndex });
       return;
     }
+    const clampedCount = Math.max(MIN_TEAMS, Math.min(MAX_TEAMS, teamCount));
     onStartMatch({
       mapSizeId,
       biomeId,
       seed: Math.max(1, Math.floor(seed) || 2097),
-      teamCount: Math.max(MIN_TEAMS, Math.min(MAX_TEAMS, teamCount)),
+      teamCount: clampedCount,
       playerFactionId,
       playerTeamColorIndex,
+      teamAlliances:
+        useAlliances && uniqueAllianceSides >= 2
+          ? teamAlliances.slice(0, clampedCount)
+          : undefined,
       aiFactionMode,
       difficulty,
       gameMode: GameModeId.Skirmish,
@@ -86,8 +147,13 @@ export const LaunchOverlay: React.FC<LaunchOverlayProps> = ({
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-cyan-400/30 bg-[#060d18] px-3 py-2 sm:gap-3 sm:px-6 sm:py-4">
           <div>
-            <div className="font-mono text-[10px] font-semibold tracking-[0.2em] text-cyan-400 sm:text-xs">
-              NEON WAR OF THE NEW EARTH · TACTICAL DEPLOYMENT COMMAND
+            <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] font-bold tracking-[0.2em] sm:text-xs">
+              <span className="nw-neon-title-wrap">
+                <span className="nw-neon-title-main">NEON WAR</span>{' '}
+                <span className="nw-neon-title-sub">OF THE NEW EARTH</span>
+              </span>
+              <span className="text-slate-500">·</span>
+              <span className="text-cyan-400">TACTICAL DEPLOYMENT COMMAND</span>
             </div>
             <h1 className="font-display text-base font-bold text-white sm:text-2xl">
               ศูนย์บัญชาการภารกิจ Campaign &amp; Skirmish
@@ -328,6 +394,104 @@ export const LaunchOverlay: React.FC<LaunchOverlayProps> = ({
                 </p>
               </div>
             </div>
+          </div>
+
+          {/* SECTION 1B: Alliance Side Grouping (1–5) for up to 16 Teams */}
+          <div className="rounded border border-sky-400/25 bg-slate-950/75 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-bold text-cyan-300">
+                <Users className="h-4 w-4" />
+                จัดฝั่งพันธมิตรด้วยเลข 1–5 ({teamCount} ทีม)
+                <span className="text-xs font-normal text-slate-400">
+                  {useAlliances
+                    ? '· เลขเดียวกันอยู่ฝั่งเดียวกัน ไม่ยิงกันและแชร์ทัศนวิสัย'
+                    : '· โหมดอิสระ (ทุกทีมเป็นศัตรูกันทั้งหมด)'}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => applySkirmishAlliancePreset('ffa')}
+                  className={`cursor-pointer rounded border px-2.5 py-1 font-mono text-xs font-semibold ${
+                    !useAlliances
+                      ? 'border-cyan-400 bg-cyan-500/25 text-white'
+                      : 'border-slate-700 bg-slate-900 text-slate-300 hover:text-white'
+                  }`}
+                >
+                  อิสระ (FFA)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applySkirmishAlliancePreset(2)}
+                  className={`cursor-pointer rounded border px-2.5 py-1 font-mono text-xs font-semibold ${
+                    useAlliances && uniqueAllianceSides === 2
+                      ? 'border-emerald-400 bg-emerald-500/25 text-white'
+                      : 'border-slate-700 bg-slate-900 text-slate-300 hover:text-white'
+                  }`}
+                >
+                  2 ฝั่ง (1 vs 2)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applySkirmishAlliancePreset(4)}
+                  className="cursor-pointer rounded border border-slate-700 bg-slate-900 px-2.5 py-1 font-mono text-xs font-semibold text-amber-200 hover:border-amber-400"
+                >
+                  4 ฝั่ง (1–4)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applySkirmishAlliancePreset(5)}
+                  className="cursor-pointer rounded border border-slate-700 bg-slate-900 px-2.5 py-1 font-mono text-xs font-semibold text-violet-200 hover:border-violet-400"
+                >
+                  5 ฝั่ง (1–5)
+                </button>
+              </div>
+            </div>
+
+            {useAlliances && (
+              <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-4">
+                {activeAlliances.map((side, idx) => {
+                  const isPlayer = idx === 0;
+                  const sideHex = ALLIANCE_HEX[side];
+                  return (
+                    <div
+                      key={idx}
+                      className="flex items-center justify-between gap-1.5 rounded border border-slate-800 bg-[#081322] px-2.5 py-1.5"
+                      style={{ borderColor: `${sideHex}55` }}
+                    >
+                      <span className="truncate font-mono text-xs font-bold text-slate-100">
+                        {isPlayer ? 'ทีม 1 (คุณ)' : `ทีม ${idx + 1} (AI)`}
+                      </span>
+                      <div className="flex items-center gap-0.5">
+                        {ALLIANCE_NUMBERS.map((num) => {
+                          const picked = side === num;
+                          return (
+                            <button
+                              key={num}
+                              type="button"
+                              onClick={() => setTeamSide(idx, num)}
+                              className={`h-5 w-5 cursor-pointer rounded-xs border font-mono text-[11px] font-bold tabular-nums transition-all ${
+                                picked
+                                  ? 'border-white text-slate-950'
+                                  : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-white'
+                              }`}
+                              style={picked ? { backgroundColor: ALLIANCE_HEX[num] } : undefined}
+                            >
+                              {num}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            {useAlliances && uniqueAllianceSides < 2 && (
+              <div className="mt-2 font-mono text-xs text-amber-300">
+                หมายเหตุ: ทุกทีมอยู่ฝั่งเดียวกันหมด — หากเริ่มเกมระบบจะสลับกลับเป็นโหมดอิสระอัตโนมัติ (กรุณาเลือกอย่างน้อย 2 หมายเลขฝั่ง)
+              </div>
+            )}
           </div>
 
           {/* SECTION 2: 7 Photorealistic Biomes with Real Aerial Satellite Previews */}

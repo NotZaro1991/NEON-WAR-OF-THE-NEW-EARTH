@@ -191,9 +191,36 @@ function smoothPath(map: BattlefieldMap, rawPath: TileCoord[], team?: number): T
   return result;
 }
 
+// Reusable zero-GC A* scratchpad buffers (eliminates multi-MB typed array allocations & .fill() per call)
+let astarCapacity = 0;
+let astarGScore = new Float32Array(0);
+let astarCameFrom = new Int32Array(0);
+let astarVisitedStamp = new Uint32Array(0);
+let astarClosedStamp = new Uint32Array(0);
+let astarCurrentStamp = 0;
+
+function acquireAstarScratch(totalCells: number): number {
+  if (astarCapacity < totalCells) {
+    astarCapacity = totalCells;
+    astarGScore = new Float32Array(totalCells);
+    astarCameFrom = new Int32Array(totalCells);
+    astarVisitedStamp = new Uint32Array(totalCells);
+    astarClosedStamp = new Uint32Array(totalCells);
+    astarCurrentStamp = 1;
+    return astarCurrentStamp;
+  }
+  astarCurrentStamp++;
+  if (astarCurrentStamp >= 0xfffffffe) {
+    astarVisitedStamp.fill(0);
+    astarClosedStamp.fill(0);
+    astarCurrentStamp = 1;
+  }
+  return astarCurrentStamp;
+}
+
 /**
- * Fast binary-heap A* pathfinder with node expansion budget so 128x128–512x512 maps remain 60fps.
- * Prevents corner cutting across impassable ridges/chasms/buildings.
+ * Fast binary-heap A* pathfinder with zero-GC generation-stamped buffers and node expansion budget
+ * so 128x128–512x512 maps remain 60fps. Prevents corner cutting across impassable ridges/chasms/buildings.
  */
 export function findTilePath(
   map: BattlefieldMap,
@@ -240,15 +267,17 @@ export function findTilePath(
   const startKey = start.row * map.cols + start.col;
   const goalKey = goal.row * map.cols + goal.col;
 
-  const gScore = new Float32Array(totalCells);
-  gScore.fill(Infinity);
-  const cameFrom = new Int32Array(totalCells);
-  cameFrom.fill(-1);
-  const closed = new Uint8Array(totalCells);
+  const stamp = acquireAstarScratch(totalCells);
+  const gScore = astarGScore;
+  const cameFrom = astarCameFrom;
+  const visitedStamp = astarVisitedStamp;
+  const closedStamp = astarClosedStamp;
 
   const openHeap = new MinHeap();
   const initialH = octileHeuristic(start.col, start.row, goal.col, goal.row);
+  visitedStamp[startKey] = stamp;
   gScore[startKey] = 0;
+  cameFrom[startKey] = -1;
   openHeap.push({ col: start.col, row: start.row, g: 0, f: initialH });
 
   let bestKey = startKey;
@@ -259,10 +288,10 @@ export function findTilePath(
     const current = openHeap.pop()!;
     const currentKey = current.row * map.cols + current.col;
 
-    if (closed[currentKey] === 1) {
+    if (closedStamp[currentKey] === stamp) {
       continue;
     }
-    closed[currentKey] = 1;
+    closedStamp[currentKey] = stamp;
     expansions++;
 
     if (currentKey === goalKey) {
@@ -284,7 +313,7 @@ export function findTilePath(
       }
 
       const neighborKey = nr * map.cols + nc;
-      if (closed[neighborKey] === 1) {
+      if (closedStamp[neighborKey] === stamp) {
         continue;
       }
 
@@ -305,7 +334,8 @@ export function findTilePath(
       const moveCost = Number.isFinite(neighborTile.movementCost) ? neighborTile.movementCost : 1;
       const tentativeG = current.g + dir.cost * moveCost;
 
-      if (tentativeG < gScore[neighborKey]) {
+      if (visitedStamp[neighborKey] !== stamp || tentativeG < gScore[neighborKey]) {
+        visitedStamp[neighborKey] = stamp;
         gScore[neighborKey] = tentativeG;
         cameFrom[neighborKey] = currentKey;
         const f = tentativeG + octileHeuristic(nc, nr, goal.col, goal.row);

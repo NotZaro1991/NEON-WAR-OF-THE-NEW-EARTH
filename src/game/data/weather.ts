@@ -5,6 +5,9 @@ export enum WeatherType {
   NeonAcidRain = 'neon_acid_rain',
   IonStorm = 'ion_storm',
   CrystalFog = 'crystal_fog',
+  Blizzard = 'blizzard',
+  Sandstorm = 'sandstorm',
+  VolcanicAsh = 'volcanic_ash',
 }
 
 export interface WeatherModifiers {
@@ -20,7 +23,7 @@ export interface WeatherModifiers {
   energyDamageMultiplier: number;
   /** Multiplier applied to Crystal Harvester yield & extraction speed */
   harvestMultiplier: number;
-  /** Acid corrosion damage per second applied to units in open battlefield (leaves >= 25% HP) */
+  /** Acid/thermal environmental damage per second applied to units in open battlefield (leaves >= 25% HP) */
   acidCorrosionPerSec: number;
 }
 
@@ -35,13 +38,18 @@ export interface WeatherConfig {
   fogTintHex: string;
   fogDensityBoost: number;
   lightDimFactor: number;
+  /** Wind force multiplier driving swaying foliage, smoke drift, and particles */
+  windMultiplier: number;
+  /** Target terrain surface wetness [0..1] forming reflective puddles & rain ripples */
+  targetWetness: number;
   minDurationSec: number;
   maxDurationSec: number;
   modifiers: WeatherModifiers;
 }
 
 /**
- * Modular dynamic weather registry extending the Day/Night cycle.
+ * Modular dynamic AAA weather registry extending the Day/Night cycle across all biomes:
+ * Clear, Acid Rainstorm, Ion Thunderstorm, Crystal Fog, Arctic Blizzard, Desert Sandstorm, and Volcanic Ash.
  */
 export const WEATHER_CONFIGS: Record<WeatherType, WeatherConfig> = {
   [WeatherType.Clear]: {
@@ -55,6 +63,8 @@ export const WEATHER_CONFIGS: Record<WeatherType, WeatherConfig> = {
     fogTintHex: '#0b1628',
     fogDensityBoost: 0,
     lightDimFactor: 1.0,
+    windMultiplier: 1.0,
+    targetWetness: 0.0,
     minDurationSec: 55,
     maxDurationSec: 110,
     modifiers: {
@@ -72,13 +82,15 @@ export const WEATHER_CONFIGS: Record<WeatherType, WeatherConfig> = {
     nameTh: 'ฝนกรดนีออน',
     shortNameTh: 'ฝนกรดนีออน',
     descriptionTh:
-      'ฝนกรดเรืองแสงกัดกร่อนเกราะและลดความเร็วเคลื่อนที่ -15% โล่ฟื้นฟูช้าลง -35% แต่เร่งการขุดคริสตัล +20%',
+      'ฝนกรดเรืองแสงทำให้พื้นเปียกชุ่ม กัดกร่อนเกราะและลดความเร็วเคลื่อนที่ -15% โล่ฟื้นฟูช้าลง -35% แต่เร่งการขุดคริสตัล +20%',
     effectBadgeTh: 'ความเร็ว -15% · โล่ -35% · ขุดแร่ +20%',
     accentHex: '#39FF88',
     accentNum: 0x39ff88,
     fogTintHex: '#0a2618',
     fogDensityBoost: 0.0028,
     lightDimFactor: 0.78,
+    windMultiplier: 1.55,
+    targetWetness: 0.92,
     minDurationSec: 45,
     maxDurationSec: 85,
     modifiers: {
@@ -96,13 +108,15 @@ export const WEATHER_CONFIGS: Record<WeatherType, WeatherConfig> = {
     nameTh: 'พายุไอออน',
     shortNameTh: 'พายุไอออน',
     descriptionTh:
-      'พายุแม่เหล็กไฟฟ้าและฟ้าผ่าไอออน รบกวนโล่พลังงาน (-75%) เรดาร์ (-22%) และอากาศยาน (-22%) แต่เสริมพลังอาวุธเลเซอร์/ไอออน +15%',
+      'พายุฝนฟ้าคะนองแม่เหล็กไฟฟ้าและฟ้าผ่าไอออน รบกวนโล่พลังงาน (-75%) เรดาร์ (-22%) และอากาศยาน (-22%) แต่เสริมพลังอาวุธเลเซอร์/ไอออน +15%',
     effectBadgeTh: 'โล่ -75% · เรดาร์ -22% · เลเซอร์/ไอออน +15%',
     accentHex: '#A855F7',
     accentNum: 0xa855f7,
     fogTintHex: '#1d0d36',
     fogDensityBoost: 0.0036,
     lightDimFactor: 0.66,
+    windMultiplier: 2.35,
+    targetWetness: 0.78,
     minDurationSec: 40,
     maxDurationSec: 75,
     modifiers: {
@@ -127,6 +141,8 @@ export const WEATHER_CONFIGS: Record<WeatherType, WeatherConfig> = {
     fogTintHex: '#0b2926',
     fogDensityBoost: 0.0052,
     lightDimFactor: 0.84,
+    windMultiplier: 0.82,
+    targetWetness: 0.28,
     minDurationSec: 40,
     maxDurationSec: 70,
     modifiers: {
@@ -139,6 +155,84 @@ export const WEATHER_CONFIGS: Record<WeatherType, WeatherConfig> = {
       acidCorrosionPerSec: 0,
     },
   },
+  [WeatherType.Blizzard]: {
+    id: WeatherType.Blizzard,
+    nameTh: 'พายุหิมะเยือกแข็ง',
+    shortNameTh: 'พายุหิมะ',
+    descriptionTh:
+      'พายุหิมะลมกระโชกแรงบดบังทัศนวิสัย (-26%) และชะลอกำลังภาคพื้นดิน (-18%) แต่อุณหภูมิเยือกแข็งช่วยระบายความร้อนอาวุธพลังงาน +10%',
+    effectBadgeTh: 'ทัศนวิสัย -26% · ภาคพื้น -18% · พลังงาน +10%',
+    accentHex: '#BAE6FD',
+    accentNum: 0xbae6fd,
+    fogTintHex: '#334e68',
+    fogDensityBoost: 0.0056,
+    lightDimFactor: 0.76,
+    windMultiplier: 2.45,
+    targetWetness: 0.35,
+    minDurationSec: 45,
+    maxDurationSec: 80,
+    modifiers: {
+      groundSpeedMultiplier: 0.82,
+      aircraftSpeedMultiplier: 0.84,
+      shieldRechargeMultiplier: 1.05,
+      visionMultiplier: 0.74,
+      energyDamageMultiplier: 1.1,
+      harvestMultiplier: 0.95,
+      acidCorrosionPerSec: 0,
+    },
+  },
+  [WeatherType.Sandstorm]: {
+    id: WeatherType.Sandstorm,
+    nameTh: 'พายุทรายทะเลทราย',
+    shortNameTh: 'พายุทราย',
+    descriptionTh:
+      'กระแสลมพายุทรายหนาทึบบดบังเรดาร์ (-32%) และรบกวนอากาศยาน (-20%) พร้อมลดประสิทธิภาพอาวุธลำแสง -10%',
+    effectBadgeTh: 'เรดาร์ -32% · อากาศยาน -20% · ลำแสง -10%',
+    accentHex: '#F59E0B',
+    accentNum: 0xf59e0b,
+    fogTintHex: '#593d20',
+    fogDensityBoost: 0.0062,
+    lightDimFactor: 0.74,
+    windMultiplier: 2.6,
+    targetWetness: 0.0,
+    minDurationSec: 40,
+    maxDurationSec: 75,
+    modifiers: {
+      groundSpeedMultiplier: 0.88,
+      aircraftSpeedMultiplier: 0.8,
+      shieldRechargeMultiplier: 0.85,
+      visionMultiplier: 0.68,
+      energyDamageMultiplier: 0.9,
+      harvestMultiplier: 1.0,
+      acidCorrosionPerSec: 0,
+    },
+  },
+  [WeatherType.VolcanicAsh]: {
+    id: WeatherType.VolcanicAsh,
+    nameTh: 'พายุเถ้าภูเขาไฟ',
+    shortNameTh: 'เถ้าภูเขาไฟ',
+    descriptionTh:
+      'เถ้าถ่านและลูกไฟร้อนระอุโปรยปรายทั่วสมรภูมิ ลดระยะมองเห็น (-24%) และสร้างความร้อนสะสม แต่เพิ่มผลผลิตคริสตัลความร้อน +15%',
+    effectBadgeTh: 'มองเห็น -24% · ควันเถ้า · แร่ +15%',
+    accentHex: '#FB7185',
+    accentNum: 0xfb7185,
+    fogTintHex: '#2e1410',
+    fogDensityBoost: 0.0048,
+    lightDimFactor: 0.72,
+    windMultiplier: 1.85,
+    targetWetness: 0.0,
+    minDurationSec: 42,
+    maxDurationSec: 78,
+    modifiers: {
+      groundSpeedMultiplier: 0.92,
+      aircraftSpeedMultiplier: 0.86,
+      shieldRechargeMultiplier: 0.8,
+      visionMultiplier: 0.76,
+      energyDamageMultiplier: 1.08,
+      harvestMultiplier: 1.15,
+      acidCorrosionPerSec: 1.1,
+    },
+  },
 };
 
 export const WEATHER_CYCLE_ORDER: WeatherType[] = [
@@ -146,63 +240,97 @@ export const WEATHER_CYCLE_ORDER: WeatherType[] = [
   WeatherType.NeonAcidRain,
   WeatherType.IonStorm,
   WeatherType.CrystalFog,
+  WeatherType.Blizzard,
+  WeatherType.Sandstorm,
+  WeatherType.VolcanicAsh,
 ];
 
 /**
- * Biome-weighted random storm picker (storms are more probable at Night).
+ * Biome-weighted realistic storm picker (Frozen favors Blizzard, Desert favors Sandstorm,
+ * Lunar/Cavern/Industrial favor Volcanic Ash, Toxic favors Acid Rain, Night boosts Ion Storms).
  */
 export function pickNextStormWeather(biomeId: BiomeId, isDay: boolean, rngVal: number): WeatherType {
-  // Weights for [NeonAcidRain, IonStorm, CrystalFog]
-  let wAcid = 0.36;
-  let wIon = 0.42;
-  let wFog = 0.22;
+  const weights: Array<{ type: WeatherType; w: number }> = [
+    { type: WeatherType.NeonAcidRain, w: 0.3 },
+    { type: WeatherType.IonStorm, w: 0.34 },
+    { type: WeatherType.CrystalFog, w: 0.18 },
+    { type: WeatherType.Blizzard, w: 0.0 },
+    { type: WeatherType.Sandstorm, w: 0.0 },
+    { type: WeatherType.VolcanicAsh, w: 0.06 },
+  ];
+
+  const setW = (t: WeatherType, w: number) => {
+    const entry = weights.find((x) => x.type === t);
+    if (entry) entry.w = w;
+  };
 
   switch (biomeId) {
     case BiomeId.ToxicZone:
-      wAcid = 0.58;
-      wIon = 0.22;
-      wFog = 0.2;
+      setW(WeatherType.NeonAcidRain, 0.54);
+      setW(WeatherType.IonStorm, 0.2);
+      setW(WeatherType.CrystalFog, 0.22);
+      setW(WeatherType.VolcanicAsh, 0.04);
       break;
     case BiomeId.NeonCity:
-      wAcid = 0.38;
-      wIon = 0.48;
-      wFog = 0.14;
+      setW(WeatherType.NeonAcidRain, 0.42);
+      setW(WeatherType.IonStorm, 0.44);
+      setW(WeatherType.CrystalFog, 0.14);
+      setW(WeatherType.VolcanicAsh, 0.0);
       break;
     case BiomeId.IndustrialZone:
-      wAcid = 0.5;
-      wIon = 0.35;
-      wFog = 0.15;
+      setW(WeatherType.NeonAcidRain, 0.38);
+      setW(WeatherType.IonStorm, 0.26);
+      setW(WeatherType.CrystalFog, 0.12);
+      setW(WeatherType.VolcanicAsh, 0.24);
       break;
     case BiomeId.FrozenSector:
-      wAcid = 0.15;
-      wIon = 0.52;
-      wFog = 0.33;
+      setW(WeatherType.Blizzard, 0.56);
+      setW(WeatherType.IonStorm, 0.24);
+      setW(WeatherType.CrystalFog, 0.16);
+      setW(WeatherType.NeonAcidRain, 0.04);
+      setW(WeatherType.VolcanicAsh, 0.0);
       break;
     case BiomeId.DesertWasteland:
-      wAcid = 0.22;
-      wIon = 0.58;
-      wFog = 0.2;
+      setW(WeatherType.Sandstorm, 0.56);
+      setW(WeatherType.IonStorm, 0.28);
+      setW(WeatherType.CrystalFog, 0.1);
+      setW(WeatherType.NeonAcidRain, 0.06);
+      setW(WeatherType.VolcanicAsh, 0.0);
+      break;
+    case BiomeId.EarthBadlands:
+      setW(WeatherType.NeonAcidRain, 0.36);
+      setW(WeatherType.IonStorm, 0.32);
+      setW(WeatherType.CrystalFog, 0.18);
+      setW(WeatherType.Sandstorm, 0.14);
+      setW(WeatherType.VolcanicAsh, 0.0);
       break;
     case BiomeId.UndergroundBase:
-      wAcid = 0.34;
-      wIon = 0.26;
-      wFog = 0.4;
+      setW(WeatherType.VolcanicAsh, 0.44);
+      setW(WeatherType.CrystalFog, 0.32);
+      setW(WeatherType.NeonAcidRain, 0.14);
+      setW(WeatherType.IonStorm, 0.1);
       break;
     case BiomeId.LunarRegolith:
-      wAcid = 0.14;
-      wIon = 0.56;
-      wFog = 0.3;
+      setW(WeatherType.VolcanicAsh, 0.34);
+      setW(WeatherType.IonStorm, 0.38);
+      setW(WeatherType.CrystalFog, 0.2);
+      setW(WeatherType.NeonAcidRain, 0.08);
       break;
   }
 
   // Night favors Ion Storms slightly more
   if (!isDay) {
-    wIon += 0.12;
+    const ion = weights.find((x) => x.type === WeatherType.IonStorm);
+    if (ion) ion.w += 0.12;
   }
 
-  const total = wAcid + wIon + wFog;
-  const r = rngVal * total;
-  if (r < wAcid) return WeatherType.NeonAcidRain;
-  if (r < wAcid + wIon) return WeatherType.IonStorm;
-  return WeatherType.CrystalFog;
+  let total = 0;
+  for (const item of weights) total += item.w;
+  const clamped = Math.max(0, Math.min(0.999999, rngVal));
+  let acc = 0;
+  for (const item of weights) {
+    acc += item.w / total;
+    if (clamped < acc) return item.type;
+  }
+  return WeatherType.IonStorm;
 }

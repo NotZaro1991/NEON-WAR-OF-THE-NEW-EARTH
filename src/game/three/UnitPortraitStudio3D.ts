@@ -5,6 +5,7 @@ import { FACTIONS, FactionId } from '../data/factions';
 import { ALL_120_FACTION_UNITS } from '../data/unitProfiles';
 import { UNIT_TEMPLATES, UnitCategory, UnitClassId } from '../data/unitTemplates';
 import { createBuildingModel, createUnitModel } from './ProceduralModels';
+import { animateUltraUnitRig } from './UltraUnitRigSystem';
 
 const VISUAL_ORDINAL_MAP = new Map<string, number>(
   ALL_120_FACTION_UNITS.map((id, idx) => [id, idx + 1]),
@@ -335,11 +336,15 @@ function getOffscreenRenderer(): THREE.WebGLRenderer | null {
 function disposeObject3D(root: THREE.Object3D): void {
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
-    if (mesh.geometry) mesh.geometry.dispose();
+    if (mesh.geometry && !mesh.geometry.userData?.sharedResource) {
+      mesh.geometry.dispose();
+    }
     if (mesh.material) {
       if (Array.isArray(mesh.material)) {
-        for (const m of mesh.material) m.dispose();
-      } else {
+        for (const m of mesh.material) {
+          if (!m.userData?.sharedResource) m.dispose();
+        }
+      } else if (!mesh.material.userData?.sharedResource) {
         mesh.material.dispose();
       }
     }
@@ -522,26 +527,26 @@ export function renderUnitStudioPortrait(
   const scene = new THREE.Scene();
   if (sharedEnvMap) {
     scene.environment = sharedEnvMap;
-    scene.environmentIntensity = isBld ? 0.92 : 0.72;
+    scene.environmentIntensity = isBld ? 1.0 : 1.12;
   }
 
   // Three-point dramatic studio lighting customized per unit DNA
   const presetInfo = STUDIO_PRESETS[preset];
-  const hemi = new THREE.HemisphereLight(hexToNumber(dna.keyLightHex), 0x0b1626, isBld ? 1.15 : 1.05);
+  const hemi = new THREE.HemisphereLight(hexToNumber(dna.keyLightHex), 0x0b1626, isBld ? 1.15 : 1.1);
   scene.add(hemi);
 
   const keyLight = new THREE.DirectionalLight(
     hexToNumber(dna.keyLightHex),
-    isBld ? presetInfo.keyIntensity * 1.12 : presetInfo.keyIntensity,
+    isBld ? presetInfo.keyIntensity * 1.12 : presetInfo.keyIntensity * 1.06,
   );
   keyLight.position.set(4.6, 7.2, 5.2);
   scene.add(keyLight);
 
-  const rimLight = new THREE.DirectionalLight(hexToNumber(dna.rimLightHex), 2.35);
+  const rimLight = new THREE.DirectionalLight(hexToNumber(dna.rimLightHex), 2.55);
   rimLight.position.set(-5.8, 4.4, -4.8);
   scene.add(rimLight);
 
-  const factionBounce = new THREE.PointLight(teamColorNum, 2.0, 14, 1.4);
+  const factionBounce = new THREE.PointLight(teamColorNum, 2.2, 14, 1.4);
   factionBounce.position.set(2.2, 1.4, 3.0);
   scene.add(factionBounce);
 
@@ -550,8 +555,22 @@ export function renderUnitStudioPortrait(
     ? BUILDING_TEMPLATES[key as BuildingTypeId]?.factionOnly
     : undefined;
   const model = isUnit
-    ? createUnitModel(key, teamColorNum, neonHalo)
+    ? createUnitModel(key, teamColorNum, neonHalo, unitTpl?.factionOnly)
     : createBuildingModel(key as BuildingTypeId, teamColorNum, beamAlpha, bldFactionId);
+
+  // Pose the Ultra-Futuristic mechanical rig in active combat-ready state for crisp 3D studio inspection
+  if (isUnit) {
+    animateUltraUnitRig(model, {
+      dt: 0.5,
+      timeSec: 1.65 + (unitSeedHash % 10) * 0.25,
+      speed: unitTpl?.isAircraft ? 3.2 : 1.4,
+      isMoving: Boolean(unitTpl?.isAircraft || unitTpl?.isHover),
+      isInCombat: true,
+      recoil: dna.hasMuzzleCharge ? 0.32 : 0.08,
+      isSelected: true,
+      lodDetail: 'hero',
+    });
+  }
 
   // Per-unit unique turret orientation & dynamic banked roll for aircraft
   const turret = (model.userData.turretGroup ?? model.userData.turret) as

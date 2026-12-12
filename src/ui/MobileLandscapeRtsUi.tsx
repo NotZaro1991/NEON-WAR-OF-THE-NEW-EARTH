@@ -1,5 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { thaiRtsVoiceEngine } from '../game/audio/ThaiRtsVoiceEngine';
+import React, { useMemo, useState } from 'react';
 import {
   Atom,
   Box,
@@ -28,6 +27,7 @@ import {
   Sparkles,
   Swords,
   Trash2,
+  Trophy,
   UserSquare2,
   Users,
   Volume2,
@@ -150,6 +150,7 @@ export const MobileLandscapeRtsUi: React.FC<MobileLandscapeRtsUiProps> = ({
   onOpenUnitGenerator,
   onOpenUnitProfile,
   onOpenTechTree,
+  onOpenMedals,
   onSetFormation,
   onResupplyUnits,
   onToggleAttackMove,
@@ -161,7 +162,6 @@ export const MobileLandscapeRtsUi: React.FC<MobileLandscapeRtsUiProps> = ({
   onToggleWallGate,
   onDismissAlert,
   onReturnToMenu,
-  showSubtitles = true,
   children,
 }) => {
   const [drawerTab, setDrawerTab] = useState<MobileDrawerTab>(null);
@@ -170,32 +170,6 @@ export const MobileLandscapeRtsUi: React.FC<MobileLandscapeRtsUiProps> = ({
   const [techCategoryFilter, setTechCategoryFilter] = useState<'all' | TechCategoryId>('all');
   const [infantryTierFilter, setInfantryTierFilter] = useState<'all' | InfantryTier>('all');
   const [errorFlashKey, setErrorFlashKey] = useState<string | null>(null);
-  const [activeSubtitle, setActiveSubtitle] = useState<{
-    speakerNameTh: string;
-    line: string;
-    accentHex: string;
-    key: number;
-  } | null>(null);
-
-  useEffect(() => {
-    let subtitleTimer: number | undefined;
-    const unsub = thaiRtsVoiceEngine.subscribe((ev) => {
-      setActiveSubtitle({
-        speakerNameTh: ev.speakerNameTh ?? FACTIONS[ev.factionId]?.name ?? 'ผู้บัญชาการ',
-        line: ev.line,
-        accentHex: FACTIONS[ev.factionId]?.primaryHex ?? '#00F0FF',
-        key: Date.now(),
-      });
-      if (subtitleTimer !== undefined) window.clearTimeout(subtitleTimer);
-      subtitleTimer = window.setTimeout(() => {
-        setActiveSubtitle(null);
-      }, Math.max(2200, Math.min(4200, ev.durationMs + 400)));
-    });
-    return () => {
-      if (subtitleTimer !== undefined) window.clearTimeout(subtitleTimer);
-      unsub();
-    };
-  }, []);
 
   const playerTeam = snapshot.teams[PLAYER_TEAM];
   const playerFaction = FACTIONS[playerTeam.factionId];
@@ -277,10 +251,10 @@ export const MobileLandscapeRtsUi: React.FC<MobileLandscapeRtsUiProps> = ({
 
   return (
     <div className="nw-safe-landscape flex h-[100dvh] w-screen flex-col overflow-hidden bg-[#060C18] text-slate-100 select-none">
-      {/* ── ULTRA-SLIM TOP RESOURCE & COMMAND BAR (h-8, <= 9% landscape height) ── */}
-      <header className="nw-console z-30 flex h-[34px] shrink-0 items-center justify-between gap-2 border-b border-[#35BFFF]/35 px-2">
+      {/* ── SLIM TOP RESOURCE & COMMAND BAR (h-10, crisp readable typography) ── */}
+      <header className="nw-console z-30 flex h-10 shrink-0 items-center justify-between gap-2 border-b border-[#35BFFF]/35 px-2.5">
         {/* Left: Team Color Emblem + Unboxed high-contrast tabular resource strip */}
-        <div className="flex min-w-0 items-center gap-2 overflow-x-auto text-xs whitespace-nowrap">
+        <div className="flex min-w-0 items-center gap-2 overflow-x-auto text-sm whitespace-nowrap">
           <span
             className="h-2.5 w-2.5 shrink-0 rotate-45 border border-white/60"
             style={{
@@ -289,46 +263,46 @@ export const MobileLandscapeRtsUi: React.FC<MobileLandscapeRtsUiProps> = ({
             }}
             title={`สีทีม: ${playerTeam.colorHex}`}
           />
-          <span className="flex items-center gap-0.5 font-display text-sm font-bold text-[#FFC247] tabular-nums">
+          <span className="flex items-center gap-0.5 font-display text-[15px] font-bold text-[#FFC247] tabular-nums">
             ₵{Math.floor(econ.credits).toLocaleString()}
           </span>
           <span className="text-[#35BFFF]/40" aria-hidden="true">·</span>
           <span
-            className="flex items-center gap-0.5 font-display text-xs font-bold text-[#38BDF8] tabular-nums"
+            className="flex items-center gap-0.5 font-display text-sm font-bold text-[#38BDF8] tabular-nums"
             title="Data Core (วิจัยเทคโนโลยี)"
           >
-            <Database className="h-3 w-3" />
+            <Database className="h-3.5 w-3.5" />
             {Math.floor(econ.dataCores)}
           </span>
           <span className="text-[#35BFFF]/40" aria-hidden="true">·</span>
           <span
-            className="flex items-center gap-0.5 font-display text-xs font-bold text-purple-300 tabular-nums"
+            className="flex items-center gap-0.5 font-display text-sm font-bold text-purple-300 tabular-nums"
             title="Quantum Core"
           >
-            <Atom className="h-3 w-3" />
+            <Atom className="h-3.5 w-3.5" />
             {Math.floor(econ.quantumCores)}
           </span>
           <span className="text-[#35BFFF]/40" aria-hidden="true">·</span>
-          <span className="flex items-center gap-0.5 font-display text-xs font-bold text-[#43E68B] tabular-nums">
-            <Gem className="h-3 w-3" />
+          <span className="flex items-center gap-0.5 font-display text-sm font-bold text-[#43E68B] tabular-nums">
+            <Gem className="h-3.5 w-3.5" />
             {Math.floor(econ.crystals)}
           </span>
           <span className="text-[#35BFFF]/40" aria-hidden="true">·</span>
           <span
-            className={`flex items-center gap-0.5 font-display text-sm font-bold tabular-nums ${
+            className={`flex items-center gap-0.5 font-display text-[15px] font-bold tabular-nums ${
               econ.lowPower ? 'text-[#FF425A]' : 'text-[#39FF88]'
             }`}
           >
-            <Zap className="h-3 w-3" />
+            <Zap className="h-3.5 w-3.5" />
             {netPower >= 0 ? `+${netPower}` : netPower}
           </span>
           <span className="text-[#35BFFF]/40" aria-hidden="true">·</span>
-          <span className="flex items-center gap-0.5 font-display text-xs font-bold text-slate-200 tabular-nums">
-            <Users className="h-3 w-3 text-[#43E68B]" />
+          <span className="flex items-center gap-0.5 font-display text-sm font-bold text-slate-200 tabular-nums">
+            <Users className="h-3.5 w-3.5 text-[#43E68B]" />
             {econ.unitCount}/{econ.unitCap}
           </span>
           <span className="hidden text-[#35BFFF]/40 sm:inline" aria-hidden="true">·</span>
-          <span className="hidden font-display text-xs font-semibold text-slate-300 tabular-nums sm:inline">
+          <span className="hidden font-display text-sm font-semibold text-slate-300 tabular-nums sm:inline">
             {formatClock(snapshot.elapsedSeconds)}
           </span>
         </div>
@@ -343,6 +317,16 @@ export const MobileLandscapeRtsUi: React.FC<MobileLandscapeRtsUiProps> = ({
               className="nw-btn flex h-7 w-7 cursor-pointer items-center justify-center rounded-xs border-cyan-400/50 text-cyan-300"
             >
               <Cpu className="h-3.5 w-3.5" />
+            </button>
+          )}
+          {onOpenMedals && (
+            <button
+              type="button"
+              onClick={onOpenMedals}
+              aria-label="ทำเนียบเหรียญตราการรบ"
+              className="nw-btn flex h-7 w-7 cursor-pointer items-center justify-center rounded-xs border-amber-400/50 text-amber-300"
+            >
+              <Trophy className="h-3.5 w-3.5" />
             </button>
           )}
           <button
@@ -482,22 +466,6 @@ export const MobileLandscapeRtsUi: React.FC<MobileLandscapeRtsUiProps> = ({
                   </span>
                 </button>
               ) : null}
-            </div>
-          )}
-
-          {/* COMPACT LIVE THAI VOICE SUBTITLE BANNER */}
-          {showSubtitles && activeSubtitle && !hasActiveTouchBanner && (
-            <div
-              key={activeSubtitle.key}
-              className="pointer-events-none absolute bottom-14 left-1/2 z-20 max-w-[min(86%,460px)] -translate-x-1/2 rounded-xs border border-white/15 bg-[#050c17]/94 px-3 py-1.5 shadow-xl"
-              style={{ borderLeftWidth: 3, borderLeftColor: activeSubtitle.accentHex }}
-            >
-              <span className="mr-1.5 text-xs font-bold" style={{ color: activeSubtitle.accentHex }}>
-                {activeSubtitle.speakerNameTh}:
-              </span>
-              <span className="text-xs font-semibold text-white">
-                &ldquo;{activeSubtitle.line}&rdquo;
-              </span>
             </div>
           )}
 

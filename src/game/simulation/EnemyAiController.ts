@@ -1,44 +1,49 @@
 import { BUILDING_TEMPLATES, BuildingTypeId } from '../data/buildingTemplates';
+import { TECH_UPGRADES, TechUpgradeId } from '../data/techUpgrades';
 import {
   FACTION_EXCLUSIVE_UNITS,
   FACTION_INFANTRY_60,
   UnitClassId,
   UNIT_TEMPLATES,
 } from '../data/unitTemplates';
+import {
+  AI_STRATEGY_META,
+  AiDashboardSummary,
+  AiGoapGoal,
+  AiHtnPlanStep,
+  AiOperationalState,
+  AiSquadState,
+  AiStrategicDoctrine,
+  AiTeamCommanderTelemetry,
+  OpponentArchetype,
+} from '../ai/NeonAiTypes';
+import {
+  FACTION_AI_DOCTRINES,
+  getAiDifficultyProfile,
+  normalizeAiDifficulty,
+} from '../ai/NeonFactionDoctrines';
+import {
+  AiPerceptionSnapshot,
+  NeonCombatAnalyzer,
+  NeonReconManager,
+  NeonSquadManager,
+  NeonStrategicPlanner,
+  NeonStrategyEvaluator,
+  NeonTacticalDirector,
+} from '../ai/NeonHybridAiModules';
+import {
+  globalAiLearningManager,
+  NeonLearningManager,
+} from '../ai/NeonPersistentLearning';
 import type { GameSimulation } from './GameSimulation';
-import { AiDifficulty, PLAYER_TEAM, TeamIndex, UnitOrderStatus } from './types';
-
-interface DifficultyTuning {
-  decisionInterval: number;
-  attackWaveSize: number;
-  maxCombatUnitsBase: number;
-  passiveIncomePerSec: number;
-  attackDelaySeconds: number;
-}
-
-const DIFFICULTY_TUNING: Record<AiDifficulty, DifficultyTuning> = {
-  [AiDifficulty.Standard]: {
-    decisionInterval: 1.9,
-    attackWaveSize: 3,
-    maxCombatUnitsBase: 9,
-    passiveIncomePerSec: 12,
-    attackDelaySeconds: 26,
-  },
-  [AiDifficulty.Hard]: {
-    decisionInterval: 1.35,
-    attackWaveSize: 4,
-    maxCombatUnitsBase: 12,
-    passiveIncomePerSec: 20,
-    attackDelaySeconds: 18,
-  },
-  [AiDifficulty.Brutal]: {
-    decisionInterval: 0.95,
-    attackWaveSize: 5,
-    maxCombatUnitsBase: 15,
-    passiveIncomePerSec: 32,
-    attackDelaySeconds: 12,
-  },
-};
+import {
+  MatchOutcome,
+  PLAYER_TEAM,
+  SimulationEvent,
+  TeamIndex,
+  TileCoord,
+  UnitOrderStatus,
+} from './types';
 
 const BUILD_OFFSETS: ReadonlyArray<[number, number]> = [
   [3, 0],
@@ -65,286 +70,834 @@ const BUILD_OFFSETS: ReadonlyArray<[number, number]> = [
   [-7, 0],
   [0, 7],
   [0, -7],
+  [8, 4],
+  [-8, 4],
+  [4, 8],
+  [-4, -8],
 ];
 
+interface TeamCommanderBrain {
+  team: TeamIndex;
+  timer: number;
+  attackCooldown: number;
+  reconCooldown: number;
+  doctrine: AiStrategicDoctrine;
+  operationalState: AiOperationalState;
+  reconManager: NeonReconManager;
+  lastObjectives: AiGoapGoal[];
+  lastHtnPlan: AiHtnPlanStep[];
+  lastSquads: AiSquadState[];
+  lastCounterAdviceTh: string;
+  lastThreatLevel: number;
+  lastMyStrength: number;
+  lastEnemyStrength: number;
+  lastObservedArchetype: OpponentArchetype;
+  lastVisibleUnits: number;
+  lastVisibleBuildings: number;
+  lastRememberedContacts: number;
+  lastScoutedPct: number;
+  lastSuspectedBase: TileCoord | null;
+  lastDecisionMs: number;
+  unitsDestroyed: number;
+  unitsLost: number;
+  firstContactSec: number | null;
+  opponentUsedNuke: boolean;
+  flankSideSign: 1 | -1;
+  reconSectorCursor: number;
+  lastObservedComp: { infantry: number; armor: number; air: number; mech: number };
+}
+
+function nowMsPrecise(): number {
+  if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
+    return performance.now();
+  }
+  return Date.now();
+}
+
 /**
- * Multi-team AI Commander supporting up to 15 simultaneous AI teams (Teams 2..16).
- * Uses staggered per-team decision intervals so 16-team matches run smoothly at 60fps.
+ * AAA Hybrid Supreme AI Commander + Persistent Learning Controller.
+ *
+ * Architecture:
+ * - Supports 1..15 simultaneous AI teams (Teams 2..16) with staggered per-team updates.
+ * - Strictly Fog-of-War compliant (NeonReconManager perceives ONLY genuine allied vision + sensor zones).
+ * - Fair-Play Economy (ZERO free resource cheating — expands via harvesters, refineries & power grid).
+ * - 10 Dynamic Strategic Doctrines (Utility AI + Contextual Bandit Persistent Learning).
+ * - 4 Independent Canonical Faction Doctrines (NEO CORPS, IRON REIGN, VOID SYNDICATE, TITAN FEDERATION).
+ * - 6 Fair-Play Difficulty Tiers (Recruit -> Supreme AI).
+ * - GOAP + HTN planning, StateTree operational director, EQS flanking/retreat, and combined-arms squads.
  */
 export class EnemyAiController {
   private readonly sim: GameSimulation;
-  private readonly teamTimers = new Map<TeamIndex, number>();
-  private readonly teamAttackCooldowns = new Map<TeamIndex, number>();
+  private readonly learningManager: NeonLearningManager;
+  private readonly brains = new Map<TeamIndex, TeamCommanderBrain>();
+  private matchOutcomeRecorded = false;
+  /** Optional flag for AI-vs-AI automated test mode where Team 0 is also AI-commanded */
+  private aiControlsTeamZero = false;
 
-  constructor(sim: GameSimulation) {
+  constructor(sim: GameSimulation, learningManager: NeonLearningManager = globalAiLearningManager) {
     this.sim = sim;
+    this.learningManager = learningManager;
     this.reset();
   }
 
-  reset(): void {
-    this.teamTimers.clear();
-    this.teamAttackCooldowns.clear();
-    const teamCount = this.sim.getTeamCount();
-    for (let t = 1; t < teamCount; t++) {
-      // Stagger initial decision ticks across AI teams
-      this.teamTimers.set(t, -(t * 0.16));
-      this.teamAttackCooldowns.set(t, 12 + (t % 5) * 3.5);
+  setAiControlsTeamZero(enabled: boolean): void {
+    this.aiControlsTeamZero = enabled;
+    if (enabled && !this.brains.has(PLAYER_TEAM)) {
+      this.brains.set(PLAYER_TEAM, this.createTeamBrain(PLAYER_TEAM));
+    } else if (!enabled) {
+      this.brains.delete(PLAYER_TEAM);
     }
   }
 
-  update(dt: number): void {
+  getLearningManager(): NeonLearningManager {
+    return this.learningManager;
+  }
+
+  reset(): void {
+    this.brains.clear();
+    this.matchOutcomeRecorded = false;
     const teamCount = this.sim.getTeamCount();
-    const difficulty = this.sim.getDifficulty();
-    const tuning = DIFFICULTY_TUNING[difficulty];
+    const startTeam = this.aiControlsTeamZero ? 0 : 1;
+    for (let t = startTeam; t < teamCount; t++) {
+      this.brains.set(t, this.createTeamBrain(t));
+    }
+  }
 
-    // Scale per-team cap cleanly so 16-team epic wars stay fast & playable
-    const maxCombatUnits =
-      teamCount <= 4
-        ? tuning.maxCombatUnitsBase
-        : teamCount <= 8
-          ? Math.max(5, Math.floor(tuning.maxCombatUnitsBase * 0.72))
-          : Math.max(4, Math.floor(tuning.maxCombatUnitsBase * 0.5));
-
-    const waveSize = teamCount >= 10 ? Math.max(2, tuning.attackWaveSize - 1) : tuning.attackWaveSize;
-
-    for (let team = 1; team < teamCount; team++) {
-      if (!this.sim.isTeamAlive(team)) {
-        continue;
+  private createTeamBrain(team: TeamIndex): TeamCommanderBrain {
+    const factionId = this.sim.getTeamInfo(team).factionId;
+    const doctrineProfile = FACTION_AI_DOCTRINES[factionId];
+    // Pick faction's highest-affinity opening doctrine
+    let initialDoctrine = AiStrategicDoctrine.CombinedArms;
+    let bestBias = -Infinity;
+    for (const [strat, bias] of Object.entries(doctrineProfile.preferredStrategies) as Array<
+      [AiStrategicDoctrine, number]
+    >) {
+      if (bias > bestBias) {
+        bestBias = bias;
+        initialDoctrine = strat;
       }
+    }
 
-      this.sim.grantAiPassiveIncome(team, tuning.passiveIncomePerSec * dt);
+    return {
+      team,
+      // Stagger initial decision ticks cleanly across up to 16 teams
+      timer: -(team * 0.14),
+      attackCooldown: 14 + (team % 5) * 3.5,
+      reconCooldown: 4 + (team % 4) * 2.5,
+      doctrine: initialDoctrine,
+      operationalState: AiOperationalState.OpeningEconomy,
+      reconManager: new NeonReconManager(),
+      lastObjectives: [],
+      lastHtnPlan: [],
+      lastSquads: [],
+      lastCounterAdviceTh: 'กำลังวิเคราะห์แนวรบจากหน่วยลาดตระเวน',
+      lastThreatLevel: 0,
+      lastMyStrength: 0,
+      lastEnemyStrength: 0,
+      lastObservedArchetype: 'unknown',
+      lastVisibleUnits: 0,
+      lastVisibleBuildings: 0,
+      lastRememberedContacts: 0,
+      lastScoutedPct: 5,
+      lastSuspectedBase: null,
+      lastDecisionMs: 0,
+      unitsDestroyed: 0,
+      unitsLost: 0,
+      firstContactSec: null,
+      opponentUsedNuke: false,
+      flankSideSign: team % 2 === 0 ? 1 : -1,
+      reconSectorCursor: team * 3,
+      lastObservedComp: { infantry: 0, armor: 0, air: 0, mech: 0 },
+    };
+  }
 
-      const nextTimer = (this.teamTimers.get(team) ?? 0) + dt;
-      const nextAtkCd = Math.max(0, (this.teamAttackCooldowns.get(team) ?? 0) - dt);
-      this.teamAttackCooldowns.set(team, nextAtkCd);
-
-      if (nextTimer < tuning.decisionInterval) {
-        this.teamTimers.set(team, nextTimer);
-        continue;
+  /**
+   * Event-driven hook invoked by GameSimulation to track combat outcomes & nuclear events
+   * cleanly without per-frame polling overhead.
+   */
+  onSimulationEvent(ev: SimulationEvent): void {
+    if (ev.type === 'unit_destroyed') {
+      const victimBrain = this.brains.get(ev.team);
+      if (victimBrain) {
+        victimBrain.unitsLost += 1;
       }
-      this.teamTimers.set(team, 0);
-
-      this.runTeamEconomyAndProduction(team, maxCombatUnits);
-      if (this.sim.getElapsedSeconds() >= tuning.attackDelaySeconds && nextAtkCd <= 0) {
-        const launched = this.launchAttackWave(team, waveSize);
-        if (launched) {
-          this.teamAttackCooldowns.set(team, difficulty === AiDifficulty.Brutal ? 11 : 17);
+      if (ev.killerTeam !== undefined && ev.killerTeam !== null) {
+        const killerBrain = this.brains.get(ev.killerTeam);
+        if (killerBrain && this.sim.areTeamsHostile(ev.killerTeam, ev.team)) {
+          killerBrain.unitsDestroyed += 1;
+        }
+      }
+    } else if (ev.type === 'nuclear_detonation') {
+      for (const [team, brain] of this.brains.entries()) {
+        if (this.sim.areTeamsHostile(team, ev.team)) {
+          brain.opponentUsedNuke = true;
         }
       }
     }
   }
 
-  private runTeamEconomyAndProduction(team: TeamIndex, maxCombatUnits: number): void {
-    const buildings = this.sim.getBuildingsForTeam(team);
-    const core = buildings.find((b) => b.typeId === BuildingTypeId.CommandCore) ?? buildings[0];
+  /**
+   * Records match results into Persistent Learning Memory (Contextual Bandit + Opponent Profile).
+   */
+  onMatchEnded(outcome: MatchOutcome): void {
+    if (this.matchOutcomeRecorded || outcome === MatchOutcome.Ongoing) return;
+    this.matchOutcomeRecorded = true;
+
+    const difficulty = normalizeAiDifficulty(this.sim.getDifficulty());
+    const durationSec = this.sim.getElapsedSeconds();
+
+    for (const [team, brain] of this.brains.entries()) {
+      const teamInfo = this.sim.getTeamInfo(team);
+      const alliedWithPlayer = this.sim.areTeamsAllied(team, PLAYER_TEAM);
+      const won =
+        outcome === MatchOutcome.Victory
+          ? alliedWithPlayer
+          : !alliedWithPlayer && this.sim.isTeamAlive(team);
+
+      this.learningManager.recordMatchOutcome({
+        factionId: teamInfo.factionId,
+        difficulty,
+        primaryStrategy: brain.doctrine,
+        opponentArchetype: brain.lastObservedArchetype,
+        won,
+        durationSec,
+        unitsDestroyed: brain.unitsDestroyed,
+        unitsLost: brain.unitsLost,
+        observedOpponentComposition: brain.lastObservedComp,
+        opponentUsedNuke: brain.opponentUsedNuke,
+        firstEnemyContactSec: brain.firstContactSec ?? undefined,
+      });
+    }
+  }
+
+  update(dt: number): void {
+    const teamCount = this.sim.getTeamCount();
+    const diffProfile = getAiDifficultyProfile(this.sim.getDifficulty());
+    const startTeam = this.aiControlsTeamZero ? 0 : 1;
+
+    // Scale combat unit cap gracefully in 8–16 team epic wars to guarantee smooth framerate
+    const baseCap = 8 + diffProfile.tierIndex * 2;
+    const maxCombatUnits =
+      teamCount <= 4
+        ? baseCap
+        : teamCount <= 8
+          ? Math.max(6, Math.floor(baseCap * 0.72))
+          : Math.max(4, Math.floor(baseCap * 0.5));
+
+    for (let team = startTeam; team < teamCount; team++) {
+      if (!this.sim.isTeamAlive(team)) {
+        continue;
+      }
+
+      let brain = this.brains.get(team);
+      if (!brain) {
+        brain = this.createTeamBrain(team);
+        this.brains.set(team, brain);
+      }
+
+      // Fair Play Guarantee: ZERO free resource injection!
+      brain.timer += dt;
+      brain.attackCooldown = Math.max(0, brain.attackCooldown - dt);
+      brain.reconCooldown = Math.max(0, brain.reconCooldown - dt);
+
+      // Staggered interval check (slightly faster cadence in large battles still capped cleanly)
+      const effectiveInterval =
+        teamCount >= 10
+          ? diffProfile.decisionIntervalSec * 1.25
+          : diffProfile.decisionIntervalSec;
+
+      if (brain.timer < effectiveInterval) {
+        continue;
+      }
+      brain.timer = 0;
+
+      const tStart = nowMsPrecise();
+      this.executeTeamCommanderCycle(brain, maxCombatUnits);
+      brain.lastDecisionMs = Number((nowMsPrecise() - tStart).toFixed(3));
+    }
+  }
+
+  private executeTeamCommanderCycle(brain: TeamCommanderBrain, maxCombatUnits: number): void {
+    const team = brain.team;
+    const teamInfo = this.sim.getTeamInfo(team);
+    const factionDoctrine = FACTION_AI_DOCTRINES[teamInfo.factionId];
+    const diffProfile = getAiDifficultyProfile(this.sim.getDifficulty());
+    const map = this.sim.getMap();
+    const elapsedSeconds = this.sim.getElapsedSeconds();
+
+    const myBuildings = this.sim.getBuildingsForTeam(team);
+    const core =
+      myBuildings.find((b) => b.typeId === BuildingTypeId.CommandCore) ?? myBuildings[0];
     if (!core) return;
+    const baseCenter: TileCoord = {
+      col: Math.round(core.col + core.widthTiles * 0.5),
+      row: Math.round(core.row + core.heightTiles * 0.5),
+    };
 
-    const econ = this.sim.getEconomy(team);
-    const hasCompleted = (typeId: BuildingTypeId): boolean =>
-      buildings.some((b) => b.typeId === typeId && b.isComplete);
-    const countType = (typeId: BuildingTypeId): number =>
-      buildings.filter((b) => b.typeId === typeId).length;
+    const allUnits = this.sim.getUnits();
+    const allBuildings = this.sim.getBuildings();
+    const myUnits = allUnits.filter((u) => u.team === team && u.hp > 0);
+    const alliedUnits = allUnits.filter((u) => u.hp > 0 && this.sim.areTeamsAllied(u.team, team));
+    const alliedBuildings = allBuildings.filter(
+      (b) => b.hp > 0 && this.sim.areTeamsAllied(b.team, team),
+    );
+    const myHarvesters = myUnits.filter((u) => UNIT_TEMPLATES[u.classId]?.isHarvester);
+    const myCombatUnits = myUnits.filter((u) => !UNIT_TEMPLATES[u.classId]?.isHarvester);
 
-    // 1. Ensure enough power
+    // 1. STRICT FOG-OF-WAR PERCEPTION (NeonAIWorldState + NeonReconManager)
+    const recon = brain.reconManager.updatePerception(
+      team,
+      elapsedSeconds,
+      map,
+      baseCenter,
+      alliedUnits,
+      alliedBuildings,
+      allUnits,
+      allBuildings,
+      this.sim.getActiveZones(),
+      (a, b) => this.sim.areTeamsAllied(a, b),
+    );
+
+    if (brain.firstContactSec === null && recon.visibleEnemyUnitsCount > 0) {
+      brain.firstContactSec = elapsedSeconds;
+    }
+    brain.lastObservedComp = {
+      infantry: recon.enemyComposition.infantry,
+      armor: recon.enemyComposition.armor,
+      air: recon.enemyComposition.air,
+      mech: recon.enemyComposition.mech,
+    };
+
+    const myStrength = myCombatUnits.reduce(
+      (sum, u) => sum + NeonCombatAnalyzer.estimateUnitPower(u.classId),
+      0,
+    );
+    const enemyEstimatedStrength = NeonCombatAnalyzer.estimateVisibleEnemyStrength(recon);
+    const baseThreatLevel = NeonCombatAnalyzer.computeThreatLevel(recon);
+    const economy = this.sim.getEconomy(team);
+    const completedTechs = this.sim.getCompletedTechs(team);
+    const activeResearch = this.sim.getActiveResearch(team);
+    const nuclearCharge = this.sim.getSuperweaponCharge(team);
+
+    const perception: AiPerceptionSnapshot = {
+      team,
+      factionId: teamInfo.factionId,
+      elapsedSeconds,
+      baseCenter,
+      economy,
+      myUnits,
+      myCombatUnits,
+      myHarvesters,
+      myBuildings,
+      completedTechs,
+      activeResearchId: activeResearch?.upgradeId ?? null,
+      nuclearCharge,
+      myStrength,
+      enemyEstimatedStrength,
+      baseThreatLevel,
+      recon,
+    };
+
+    // 2. UTILITY AI + PERSISTENT BANDIT DOCTRINE SELECTION (10 Doctrines)
+    const evalResult = NeonStrategyEvaluator.evaluateBestDoctrine(
+      perception,
+      factionDoctrine,
+      diffProfile,
+      this.learningManager,
+      brain.doctrine,
+    );
+    brain.doctrine = evalResult.doctrine;
+
+    // 3. GOAP + HTN STRATEGIC PLANNER
+    const plan = NeonStrategicPlanner.buildPlan(perception, brain.doctrine, diffProfile);
+    brain.lastObjectives = plan.goals;
+    brain.lastHtnPlan = plan.htnSteps;
+
+    // 4. STATETREE OPERATIONAL DIRECTOR
+    const opState = NeonTacticalDirector.selectOperationalState(
+      perception,
+      brain.doctrine,
+      diffProfile,
+    );
+    brain.operationalState = opState;
+
+    // 5. COUNTER-UNIT ANALYSIS
+    const counter = NeonCombatAnalyzer.selectCounterPool(
+      factionDoctrine,
+      recon,
+      brain.doctrine,
+    );
+    brain.lastCounterAdviceTh = counter.labelTh;
+
+    // 6. ECONOMY, BASE CONSTRUCTION & EXPANSION PLANNER (Fair-Play Economy Only)
+    this.runEconomyAndConstruction(perception, factionDoctrine, diffProfile, brain.doctrine);
+
+    // 7. TECHNOLOGY RESEARCH EXECUTION
+    if (diffProfile.researchEnabled) {
+      this.runResearchPlanner(perception, factionDoctrine);
+    }
+
+    // 8. PRODUCTION MANAGER (Counter-Unit & Combined-Arms Queueing)
+    this.runProductionManager(
+      perception,
+      factionDoctrine,
+      diffProfile,
+      counter.pool,
+      maxCombatUnits,
+    );
+
+    // 9. TACTICAL ABILITIES & STRATEGIC NUCLEAR EXECUTION
+    if (diffProfile.abilityUsageEnabled) {
+      this.runTacticalAbilities(perception, brain);
+    }
     if (
-      econ.lowPower ||
-      econ.energyProduced - econ.energyConsumed < 20 ||
+      diffProfile.nuclearEnabled &&
+      this.sim.isSuperweaponReady(team) &&
+      this.sim.canAffordNuclearWeapon(team) &&
+      recon.suspectedEnemyBase
+    ) {
+      this.sim.fireSuperweapon(recon.suspectedEnemyBase, team);
+    }
+
+    // 10. SQUAD MANAGER + EQS FLANKING / RETREAT / RECON / ASSAULT EXECUTION
+    this.runTacticalSquadExecution(perception, brain, diffProfile, factionDoctrine);
+
+    // Save live telemetry snapshot for AI Commander Dashboard
+    brain.lastThreatLevel = baseThreatLevel;
+    brain.lastMyStrength = myStrength;
+    brain.lastEnemyStrength = enemyEstimatedStrength;
+    brain.lastObservedArchetype = recon.observedArchetype;
+    brain.lastVisibleUnits = recon.visibleEnemyUnitsCount;
+    brain.lastVisibleBuildings = recon.visibleEnemyBuildingsCount;
+    brain.lastRememberedContacts = recon.rememberedEnemies.length;
+    brain.lastScoutedPct = recon.scoutedFrontierPct;
+    brain.lastSuspectedBase = recon.suspectedEnemyBase;
+  }
+
+  private runEconomyAndConstruction(
+    state: AiPerceptionSnapshot,
+    factionDoctrine: (typeof FACTION_AI_DOCTRINES)[keyof typeof FACTION_AI_DOCTRINES],
+    diff: ReturnType<typeof getAiDifficultyProfile>,
+    doctrine: AiStrategicDoctrine,
+  ): void {
+    const { team, economy, myBuildings, baseCenter } = state;
+    const hasCompleted = (typeId: BuildingTypeId): boolean =>
+      myBuildings.some((b) => b.typeId === typeId && b.isComplete);
+    const countType = (typeId: BuildingTypeId): number =>
+      myBuildings.filter((b) => b.typeId === typeId).length;
+
+    // Priority 1: Power grid stability
+    if (
+      economy.lowPower ||
+      economy.energyProduced - economy.energyConsumed < 22 ||
       countType(BuildingTypeId.PowerReactor) === 0
     ) {
-      if (this.tryBuildNear(team, BuildingTypeId.PowerReactor, core.col, core.row)) return;
+      if (this.tryBuildNear(team, BuildingTypeId.PowerReactor, baseCenter.col, baseCenter.row)) {
+        return;
+      }
     }
 
-    // 2. Build Crystal Refinery
-    if (countType(BuildingTypeId.CrystalRefinery) === 0 && hasCompleted(BuildingTypeId.PowerReactor)) {
-      if (this.tryBuildNear(team, BuildingTypeId.CrystalRefinery, core.col, core.row)) return;
-    }
-
-    // 3. Build Barracks
-    if (countType(BuildingTypeId.Barracks) === 0 && hasCompleted(BuildingTypeId.PowerReactor)) {
-      if (this.tryBuildNear(team, BuildingTypeId.Barracks, core.col, core.row)) return;
-    }
-
-    // 4. Build War Factory
-    if (countType(BuildingTypeId.WarFactory) === 0 && hasCompleted(BuildingTypeId.CrystalRefinery)) {
-      if (this.tryBuildNear(team, BuildingTypeId.WarFactory, core.col, core.row)) return;
-    }
-
-    // 5. Build Defense Towers (up to 2)
-    if (countType(BuildingTypeId.DefenseTower) < 2 && hasCompleted(BuildingTypeId.Barracks)) {
-      if (this.tryBuildNear(team, BuildingTypeId.DefenseTower, core.col, core.row)) return;
-    }
-
-    // 6. Build Research Lab, Mech Assembly, Drone Hangar, Airfield, and Naval Shipyard
+    // Priority 2: Crystal Refinery (and 2nd expansion refinery for Expansion / high-econ play)
+    const desiredRefineries =
+      doctrine === AiStrategicDoctrine.Expansion || diff.tierIndex >= 4 ? 2 : 1;
     if (
-      countType(BuildingTypeId.DroneHangar) === 0 &&
+      countType(BuildingTypeId.CrystalRefinery) < desiredRefineries &&
       hasCompleted(BuildingTypeId.PowerReactor) &&
-      econ.credits >= 700
+      (countType(BuildingTypeId.CrystalRefinery) === 0 || state.elapsedSeconds > 75)
     ) {
-      if (this.tryBuildNear(team, BuildingTypeId.DroneHangar, core.col, core.row)) return;
+      if (this.tryBuildNear(team, BuildingTypeId.CrystalRefinery, baseCenter.col, baseCenter.row)) {
+        return;
+      }
     }
 
+    // Priority 3: Defense perimeter when threatened or playing Turtle / DefensiveCounterattack
+    const desiredDefenses =
+      doctrine === AiStrategicDoctrine.Turtle ||
+      doctrine === AiStrategicDoctrine.DefensiveCounterattack ||
+      state.baseThreatLevel >= 40
+        ? diff.maxDefenseStructures
+        : Math.max(1, Math.floor(diff.maxDefenseStructures * 0.5));
+
+    const currentDefenses =
+      countType(BuildingTypeId.DefenseTower) + countType(BuildingTypeId.ArtilleryTurret);
     if (
-      countType(BuildingTypeId.MechAssembly) === 0 &&
-      hasCompleted(BuildingTypeId.WarFactory) &&
-      econ.credits >= 900
+      currentDefenses < desiredDefenses &&
+      hasCompleted(BuildingTypeId.Barracks) &&
+      (state.baseThreatLevel >= 35 || economy.credits >= 680)
     ) {
-      if (this.tryBuildNear(team, BuildingTypeId.MechAssembly, core.col, core.row)) return;
+      const defType =
+        countType(BuildingTypeId.DefenseTower) >= 2 && hasCompleted(BuildingTypeId.WarFactory)
+          ? BuildingTypeId.ArtilleryTurret
+          : BuildingTypeId.DefenseTower;
+      if (this.tryBuildNear(team, defType, baseCenter.col, baseCenter.row)) {
+        return;
+      }
     }
 
-    if (
-      countType(BuildingTypeId.Airfield) === 0 &&
-      hasCompleted(BuildingTypeId.WarFactory) &&
-      econ.credits >= 900
-    ) {
-      if (this.tryBuildNear(team, BuildingTypeId.Airfield, core.col, core.row)) return;
-    }
+    // Priority 4: Follow Faction Doctrine Build Order (Barracks -> WarFactory -> Radar -> ResearchLab -> Airfield -> Mech -> Specialty -> Nuclear)
+    for (const bType of factionDoctrine.buildOrderPriority) {
+      if (bType === BuildingTypeId.PowerReactor || bType === BuildingTypeId.CrystalRefinery) {
+        continue;
+      }
+      if (bType === factionDoctrine.nuclearBuilding && !diff.nuclearEnabled) {
+        continue;
+      }
+      if (bType === BuildingTypeId.ResearchLab && !diff.researchEnabled) {
+        continue;
+      }
 
-    if (
-      countType(BuildingTypeId.ResearchLab) === 0 &&
-      hasCompleted(BuildingTypeId.WarFactory) &&
-      econ.credits >= 1100
-    ) {
-      if (this.tryBuildNear(team, BuildingTypeId.ResearchLab, core.col, core.row)) return;
-    }
+      const maxAllowed =
+        bType === BuildingTypeId.WarFactory && doctrine === AiStrategicDoctrine.MassProduction
+          ? 2
+          : 1;
+      if (countType(bType) >= maxAllowed) continue;
 
-    if (
-      countType(BuildingTypeId.NavalShipyard) === 0 &&
-      hasCompleted(BuildingTypeId.ResearchLab) &&
-      econ.credits >= 1200
-    ) {
-      if (this.tryBuildNear(team, BuildingTypeId.NavalShipyard, core.col, core.row)) return;
-    }
+      const tpl = BUILDING_TEMPLATES[bType];
+      if (!tpl) continue;
+      if (tpl.requires && tpl.requires.some((req) => !hasCompleted(req))) continue;
+      if (economy.credits < tpl.creditCost) continue;
 
-    // 7. Queue Units (including all 15 faction roster units across Ground, Mech, Air, Drone, Naval)
+      if (this.tryBuildNear(team, bType, baseCenter.col, baseCenter.row)) {
+        return;
+      }
+    }
+  }
+
+  private runResearchPlanner(
+    state: AiPerceptionSnapshot,
+    factionDoctrine: (typeof FACTION_AI_DOCTRINES)[keyof typeof FACTION_AI_DOCTRINES],
+  ): void {
+    if (state.activeResearchId !== null) return;
+    if (!this.sim.hasCompletedBuilding(BuildingTypeId.ResearchLab, state.team)) return;
+
+    for (const techId of factionDoctrine.techPriority) {
+      if (state.completedTechs.has(techId)) continue;
+      const tpl = TECH_UPGRADES[techId];
+      if (!tpl) continue;
+      if (tpl.requiresTech && !state.completedTechs.has(tpl.requiresTech)) continue;
+      if (this.sim.startResearch(techId, state.team)) {
+        return;
+      }
+    }
+  }
+
+  private runProductionManager(
+    state: AiPerceptionSnapshot,
+    factionDoctrine: (typeof FACTION_AI_DOCTRINES)[keyof typeof FACTION_AI_DOCTRINES],
+    diff: ReturnType<typeof getAiDifficultyProfile>,
+    counterPool: readonly UnitClassId[],
+    maxCombatUnits: number,
+  ): void {
+    const { team, myHarvesters, myCombatUnits, myBuildings, economy } = state;
     const queue = this.sim.getProductionQueue(team);
-    if (queue.length >= 2) return;
+    if (queue.length >= 3) return;
 
-    const units = this.sim.getUnitsForTeam(team);
-    const harvesters = units.filter((u) => UNIT_TEMPLATES[u.classId].isHarvester).length;
-    const combatUnits = units.length - harvesters;
+    const hasCompleted = (typeId: BuildingTypeId): boolean =>
+      myBuildings.some((b) => b.typeId === typeId && b.isComplete);
 
-    if (harvesters < 1 && hasCompleted(BuildingTypeId.WarFactory)) {
-      if (this.sim.queueUnitProduction(UnitClassId.NeonHarvester, team)) return;
+    // 1. Fair-play economy harvester replacement / scaling
+    const queuedHarvesters = queue.filter((q) => q.unitClassId === UnitClassId.NeonHarvester).length;
+    if (
+      myHarvesters.length + queuedHarvesters < diff.maxHarvesters &&
+      hasCompleted(BuildingTypeId.CrystalRefinery) &&
+      economy.credits >= UNIT_TEMPLATES[UnitClassId.NeonHarvester].creditCost
+    ) {
+      if (this.sim.queueUnitProduction(UnitClassId.NeonHarvester, team)) {
+        return;
+      }
     }
 
-    if (combatUnits >= maxCombatUnits) return;
+    if (myCombatUnits.length >= maxCombatUnits) return;
 
-    const hasLab = hasCompleted(BuildingTypeId.ResearchLab);
-    const hasFactory = hasCompleted(BuildingTypeId.WarFactory);
-    const hasMech = hasCompleted(BuildingTypeId.MechAssembly);
-    const hasBarracks = hasCompleted(BuildingTypeId.Barracks);
-    const hasAirfield = hasCompleted(BuildingTypeId.Airfield);
-    const hasDrone = hasCompleted(BuildingTypeId.DroneHangar);
-    const hasShipyard = hasCompleted(BuildingTypeId.NavalShipyard);
-    const teamFaction = this.sim.getTeamInfo(team).factionId;
-    const roster = FACTION_EXCLUSIVE_UNITS[teamFaction];
-    const infRoster = FACTION_INFANTRY_60[teamFaction];
+    // 2. Build candidate list: counter-unit priority scaled by difficulty counterUnitAccuracy
+    const candidates: UnitClassId[] = [];
+    const useCounterFirst =
+      ((Math.floor(state.elapsedSeconds) + team) % 100) / 100 <= diff.counterUnitAccuracy;
 
-    const roll = (combatUnits + team * 3 + Math.floor(this.sim.getElapsedSeconds())) % 20;
-    let desired: UnitClassId | null = null;
-
-    if (hasShipyard && hasLab && roll === 19 && econ.credits >= 3600) {
-      desired = roster[11]; // Battleship
-    } else if (hasShipyard && roll === 18 && econ.credits >= 2500) {
-      desired = roster[12]; // Destroyer
-    } else if (hasBarracks && hasLab && hasMech && roll === 17 && econ.credits >= 1050) {
-      desired = infRoster[14]; // Tier 5 Commander / Warlord / Overlord
-    } else if (hasMech && roll === 16 && econ.credits >= 2000) {
-      desired = roster[4]; // Faction Heavy Mech
-    } else if (hasAirfield && hasLab && roll === 15 && econ.credits >= 2000) {
-      desired = roster[7]; // Faction Bomber
-    } else if (hasAirfield && roll === 14 && econ.credits >= 1350) {
-      desired = roster[6]; // Faction Fighter
-    } else if (hasAirfield && roll === 13 && econ.credits >= 1450) {
-      desired = roster[8]; // Faction Gunship
-    } else if (hasBarracks && hasLab && roll === 12 && econ.credits >= 560) {
-      desired = infRoster[11 + (combatUnits % 3)]; // Tier 4 Elite Infantry
-    } else if (hasDrone && roll === 11 && econ.credits >= 400) {
-      desired = roster[9]; // Faction Scout/Attack Drone
-    } else if (hasFactory && hasLab && roll === 10 && econ.credits >= 1500) {
-      desired = roster[2]; // Faction Destroyer Tank
-    } else if (hasFactory && roll === 9 && econ.credits >= 1200) {
-      desired = roster[0]; // Faction MBT
-    } else if (hasBarracks && hasFactory && (roll === 8 || roll === 7) && econ.credits >= 360) {
-      desired = infRoster[7 + (combatUnits % 4)]; // Tier 3 Heavy Infantry
-    } else if (hasFactory && roll === 6 && econ.credits >= 900) {
-      desired = roster[3]; // Faction AA Vehicle
-    } else if (hasFactory && roll === 5 && econ.credits >= 650) {
-      desired = roster[1]; // Faction IFV
-    } else if (hasBarracks && (roll === 4 || roll === 3) && econ.credits >= 270) {
-      desired = infRoster[3 + (combatUnits % 4)]; // Tier 2 Specialist Infantry
-    } else if (hasFactory && roll === 2) {
-      desired = UnitClassId.AegisTank;
-    } else if (hasBarracks) {
-      desired = infRoster[combatUnits % 3]; // Tier 1 Core Infantry
+    if (useCounterFirst) {
+      candidates.push(...counterPool);
     }
 
-    if (desired) {
-      this.sim.queueUnitProduction(desired, team);
+    // Add faction exclusive & infantry roster diversity
+    const exclusives = FACTION_EXCLUSIVE_UNITS[state.factionId] ?? [];
+    const infantry60 = FACTION_INFANTRY_60[state.factionId] ?? [];
+    candidates.push(
+      ...factionDoctrine.unitPools.heavyArmor,
+      ...factionDoctrine.unitPools.air,
+      ...factionDoctrine.unitPools.eliteMech,
+      ...exclusives.slice(0, 4),
+      ...infantry60.slice(0, 3),
+      ...factionDoctrine.unitPools.infantry,
+      UnitClassId.StriderInfantry,
+    );
+
+    // Rotate starting offset deterministically so AI produces balanced combined-arms instead of 1 unit spam
+    const startIdx = (myCombatUnits.length + queue.length + team) % Math.max(1, candidates.length);
+    for (let i = 0; i < candidates.length; i++) {
+      const classId = candidates[(startIdx + i) % candidates.length];
+      const tpl = UNIT_TEMPLATES[classId];
+      if (!tpl || tpl.isHarvester) continue;
+      if (tpl.factionOnly && tpl.factionOnly !== state.factionId) continue;
+      if (!hasCompleted(tpl.producedBy)) continue;
+      if (economy.credits < tpl.creditCost || economy.crystals < tpl.crystalCost) continue;
+      if (this.sim.queueUnitProduction(classId, team)) {
+        return;
+      }
+    }
+  }
+
+  private runTacticalAbilities(
+    state: AiPerceptionSnapshot,
+    brain: TeamCommanderBrain,
+  ): void {
+    const statuses = this.sim.getTacticalAbilityStatuses(state.team);
+    const map = this.sim.getMap();
+
+    for (const st of statuses) {
+      if (!st.ready) continue;
+
+      // Recon/Radar scan when enemy base isn't confirmed yet
+      if (
+        (st.abilityId === 'tactical_radar' ||
+          st.abilityId === 'stealth_scan' ||
+          st.abilityId === 'orbital_satellite') &&
+        state.elapsedSeconds - brain.reconManager.getLastScanTime() > 45
+      ) {
+        const scanTarget =
+          state.recon.suspectedEnemyBase ??
+          brain.reconManager.pickUnexploredReconTarget(map, ++brain.reconSectorCursor);
+        if (this.sim.castTacticalAbility(st.abilityId, scanTarget, state.team)) {
+          brain.reconManager.markScanTime(state.elapsedSeconds);
+          return;
+        }
+      }
+
+      // Offensive tactical strikes strictly on legitimately seen enemy positions
+      const strikeTarget = state.recon.nearestThreatToBase ?? state.recon.suspectedEnemyBase;
+      if (strikeTarget) {
+        if (this.sim.castTacticalAbility(st.abilityId, strikeTarget, state.team)) {
+          return;
+        }
+      }
+    }
+  }
+
+  private runTacticalSquadExecution(
+    state: AiPerceptionSnapshot,
+    brain: TeamCommanderBrain,
+    diff: ReturnType<typeof getAiDifficultyProfile>,
+    factionDoctrine: (typeof FACTION_AI_DOCTRINES)[keyof typeof FACTION_AI_DOCTRINES],
+  ): void {
+    const map = this.sim.getMap();
+    const attackTarget = state.recon.suspectedEnemyBase ?? state.recon.nearestThreatToBase;
+    const retreatPoint = NeonTacticalDirector.computeRetreatRallyPoint(
+      map,
+      state.baseCenter,
+      state.recon.nearestThreatToBase,
+    );
+
+    const flankCandidate =
+      attackTarget && diff.flankingSkill >= 0.35
+        ? NeonTacticalDirector.computeFlankWaypoint(
+            map,
+            state.baseCenter,
+            attackTarget,
+            brain.flankSideSign,
+          )
+        : null;
+
+    const breakdown = NeonSquadManager.buildSquadBreakdown(
+      state.myCombatUnits,
+      brain.operationalState,
+      attackTarget,
+      flankCandidate ? { col: flankCandidate.col, row: flankCandidate.row } : null,
+      retreatPoint,
+      state.recon.nearestThreatToBase,
+      diff.retreatMicroEnabled ? diff.retreatHpRatio : 0,
+    );
+    brain.lastSquads = breakdown.squads;
+
+    // 1. Tactical Retreat Micro for critically damaged units
+    if (diff.retreatMicroEnabled && breakdown.retreatingIds.length > 0) {
+      this.sim.orderUnitsMove(breakdown.retreatingIds, retreatPoint, false);
+    }
+
+    // 2. Immediate Base Defense Intercept
+    if (
+      brain.operationalState === AiOperationalState.BaseDefense &&
+      state.recon.nearestThreatToBase &&
+      breakdown.defenseIds.length > 0
+    ) {
+      this.sim.orderUnitsAttackMove(
+        breakdown.defenseIds,
+        state.recon.nearestThreatToBase,
+        state.team,
+      );
+      return;
+    }
+
+    // 3. Legitimate Fog-of-War Reconnaissance (scout unexplored sectors when enemy base is unknown)
+    if (
+      !state.recon.suspectedEnemyBase &&
+      brain.reconCooldown <= 0 &&
+      (breakdown.reconIds.length > 0 || state.myCombatUnits.length >= 2)
+    ) {
+      const scoutIds =
+        breakdown.reconIds.length > 0
+          ? breakdown.reconIds
+          : state.myCombatUnits
+              .filter((u) => u.status === UnitOrderStatus.Idle)
+              .slice(0, 2)
+              .map((u) => u.id);
+
+      if (scoutIds.length > 0) {
+        const exploreTarget = brain.reconManager.pickUnexploredReconTarget(
+          map,
+          ++brain.reconSectorCursor,
+        );
+        this.sim.orderUnitsAttackMove(scoutIds, exploreTarget, state.team);
+        brain.reconCooldown = Math.max(8, 20 - diff.reconPriority * 10);
+      }
+    }
+
+    // 4. Coordinated Offensive Assault / Flank Envelopment / Siege Push
+    const minAttackForce = Math.max(
+      3,
+      this.sim.getTeamCount() >= 10
+        ? Math.floor(diff.attackSquadMinSize * 0.65)
+        : diff.attackSquadMinSize,
+    );
+
+    if (brain.attackCooldown > 0 || state.myCombatUnits.length < minAttackForce) {
+      return;
+    }
+
+    // Choose legitimate target: discovered enemy base/contact OR unexplored frontier push
+    const primaryTarget =
+      attackTarget ??
+      brain.reconManager.pickUnexploredReconTarget(map, ++brain.reconSectorCursor);
+
+    const idleOrReadyVanguard = [...breakdown.vanguardIds, ...breakdown.siegeIds];
+    let launched = false;
+
+    if (idleOrReadyVanguard.length > 0) {
+      launched =
+        this.sim.orderUnitsAttackMove(idleOrReadyVanguard, primaryTarget, state.team) || launched;
+    }
+
+    if (breakdown.flankerIds.length > 0) {
+      const shouldFlank =
+        flankCandidate !== null &&
+        (brain.doctrine === AiStrategicDoctrine.Flanking ||
+          factionDoctrine.flankTendency >= 0.6 ||
+          diff.flankingSkill >= 0.7);
+      const flankTarget = shouldFlank
+        ? { col: flankCandidate!.col, row: flankCandidate!.row }
+        : primaryTarget;
+      launched =
+        this.sim.orderUnitsAttackMove(breakdown.flankerIds, flankTarget, state.team) || launched;
+      // Alternate flank axis between waves so encirclement hits different angles
+      brain.flankSideSign = brain.flankSideSign === 1 ? -1 : 1;
+    }
+
+    if (launched) {
+      brain.attackCooldown = diff.attackCooldownSec;
     }
   }
 
   private tryBuildNear(
     team: TeamIndex,
     typeId: BuildingTypeId,
-    anchorCol: number,
-    anchorRow: number,
+    originCol: number,
+    originRow: number,
   ): boolean {
-    const tpl = BUILDING_TEMPLATES[typeId];
-    const econ = this.sim.getEconomy(team);
-    if (econ.credits < tpl.creditCost || econ.crystals < tpl.crystalCost) {
-      return false;
-    }
-
     for (const [dc, dr] of BUILD_OFFSETS) {
-      const col = anchorCol + dc;
-      const row = anchorRow + dr;
-      const validation = this.sim.validateBuildingPlacement(typeId, col, row, team);
-      if (validation.valid) {
-        return this.sim.placeBuilding(typeId, col, row, 0, team) !== null;
+      const col = originCol + dc;
+      const row = originRow + dr;
+      if (this.sim.placeBuilding(typeId, col, row, 0, team)) {
+        return true;
       }
     }
     return false;
   }
 
-  private launchAttackWave(team: TeamIndex, waveSize: number): boolean {
-    const units = this.sim.getUnitsForTeam(team);
-    const readyUnits = units.filter(
-      (u) =>
-        !UNIT_TEMPLATES[u.classId].isHarvester &&
-        u.status === UnitOrderStatus.Idle,
-    );
+  /**
+   * Returns live structured telemetry for a specific AI team (used by AI Commander Dashboard & tests).
+   */
+  getTeamTelemetry(team: TeamIndex): AiTeamCommanderTelemetry | null {
+    const brain = this.brains.get(team);
+    if (!brain) return null;
+    const teamInfo = this.sim.getTeamInfo(team);
+    const factionDoc = FACTION_AI_DOCTRINES[teamInfo.factionId];
+    const diffProfile = getAiDifficultyProfile(this.sim.getDifficulty());
+    const economy = this.sim.getEconomy(team);
+    const myUnits = this.sim.getUnitsForTeam(team);
+    const myBuildings = this.sim.getBuildingsForTeam(team);
+    const activeRes = this.sim.getActiveResearch(team);
 
-    if (readyUnits.length < waveSize) {
-      return false;
-    }
+    return {
+      teamIndex: team,
+      teamNameTh: teamInfo.nameTh,
+      factionId: teamInfo.factionId,
+      factionNameEn: factionDoc.factionNameEn,
+      commanderTh: factionDoc.commanderTh,
+      difficulty: diffProfile.id,
+      difficultyLabelTh: diffProfile.labelTh,
+      doctrine: brain.doctrine,
+      doctrineNameTh: AI_STRATEGY_META[brain.doctrine].nameTh,
+      operationalState: brain.operationalState,
+      threatLevel: brain.lastThreatLevel,
+      militaryStrength: brain.lastMyStrength,
+      enemyEstimatedStrength: brain.lastEnemyStrength,
+      economyCredits: Math.round(economy.credits),
+      economyCrystals: Math.round(economy.crystals),
+      harvesterCount: myUnits.filter((u) => UNIT_TEMPLATES[u.classId]?.isHarvester).length,
+      refineryCount: myBuildings.filter((b) => b.typeId === BuildingTypeId.CrystalRefinery).length,
+      lowPower: economy.lowPower,
+      techCount: this.sim.getCompletedTechs(team).size,
+      activeResearchName: activeRes ? TECH_UPGRADES[activeRes.upgradeId]?.name ?? null : null,
+      nuclearChargePct: Math.round(this.sim.getSuperweaponCharge(team) * 100),
+      activeObjectives: brain.lastObjectives,
+      htnPlan: brain.lastHtnPlan,
+      squads: brain.lastSquads,
+      reconIntel: {
+        visibleEnemyUnits: brain.lastVisibleUnits,
+        visibleEnemyBuildings: brain.lastVisibleBuildings,
+        rememberedContacts: brain.lastRememberedContacts,
+        observedArchetype: brain.lastObservedArchetype,
+        scoutedFrontierPct: brain.lastScoutedPct,
+        suspectedEnemyBase: brain.lastSuspectedBase,
+      },
+      counterRecommendationTh: brain.lastCounterAdviceTh,
+      lastDecisionMs: brain.lastDecisionMs,
+    };
+  }
 
-    const myCore = this.sim.getBuildingsForTeam(team)[0];
-    const originCol = myCore ? myCore.col : readyUnits[0].col;
-    const originRow = myCore ? myCore.row : readyUnits[0].row;
+  /**
+   * Returns complete AI Commander Dashboard telemetry across all active AI teams + Persistent Learning summary.
+   */
+  getDashboardSummary(): AiDashboardSummary {
+    const teams: AiTeamCommanderTelemetry[] = [];
+    let cpuSum = 0;
 
-    // Pick nearest living rival building (bias slightly toward Player so player always gets action)
-    const rivalBuildings = this.sim.getBuildings().filter((b) => b.team !== team && b.hp > 0);
-    if (rivalBuildings.length === 0) return false;
-
-    let bestTarget = rivalBuildings[0];
-    let bestScore = Infinity;
-    for (const b of rivalBuildings) {
-      const dist = Math.hypot(b.col - originCol, b.row - originRow);
-      const priorityFactor = b.team === PLAYER_TEAM ? 0.82 : 1.0;
-      const score = dist * priorityFactor;
-      if (score < bestScore) {
-        bestScore = score;
-        bestTarget = b;
+    for (const team of this.brains.keys()) {
+      if (!this.sim.isTeamAlive(team)) continue;
+      const telemetry = this.getTeamTelemetry(team);
+      if (telemetry) {
+        teams.push(telemetry);
+        cpuSum += telemetry.lastDecisionMs;
       }
     }
 
-    const waveIds = readyUnits.slice(0, waveSize + 2).map((u) => u.id);
-    this.sim.orderUnitsAttackMove(
-      waveIds,
-      { col: bestTarget.col, row: bestTarget.row },
-      team,
-    );
-    return true;
+    return {
+      difficulty: normalizeAiDifficulty(this.sim.getDifficulty()),
+      aiTeamCount: teams.length,
+      avgDecisionCpuMs:
+        teams.length > 0 ? Number((cpuSum / teams.length).toFixed(3)) : 0,
+      fairPlayFogEnforced: true,
+      zeroFreeResourceCheat: true,
+      teams,
+      learning: this.learningManager.getSummary(),
+    };
   }
 }

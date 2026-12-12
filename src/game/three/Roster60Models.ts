@@ -4,6 +4,7 @@ import { UnitArchetype60 } from '../data/factionRoster60';
 import { getUnitProfile } from '../data/unitProfiles';
 import { UnitTemplate, WeaponType } from '../data/unitTemplates';
 import { getUnitTechTextures, UnitTechSurfaceKind } from './UnitTechTextures';
+import { FACTION_ULTRA_STYLES } from './UltraUnitRigSystem';
 import {
   addEngineeredTurretHardware,
   buildEngineeredMainGunBarrel,
@@ -82,21 +83,32 @@ function makeMat(
   techKind?: UnitTechSurfaceKind,
   circuitGlowColor?: number,
   circuitIntensity = 0.28,
-): THREE.MeshStandardMaterial {
+  clearcoat = 0.45,
+  clearcoatRoughness = 0.18,
+  iridescence = 0,
+  envMapIntensity = 1.28,
+  normalScale = 0.82,
+): THREE.MeshPhysicalMaterial {
   const tech = techKind ? getUnitTechTextures(techKind) : null;
   const useCircuit = Boolean(tech && circuitGlowColor !== undefined && emissive === 0x000000);
-  return new THREE.MeshStandardMaterial({
+  return new THREE.MeshPhysicalMaterial({
     color,
     roughness,
     metalness,
+    clearcoat,
+    clearcoatRoughness,
+    iridescence,
+    iridescenceIOR: 1.42,
+    envMapIntensity,
     emissive: useCircuit ? circuitGlowColor : emissive,
     emissiveIntensity: useCircuit ? circuitIntensity : emissiveIntensity,
     ...(tech
       ? {
           map: tech.map,
-          bumpMap: tech.bumpMap,
-          bumpScale: 0.024,
+          normalMap: tech.normalMap,
+          normalScale: new THREE.Vector2(normalScale, normalScale),
           roughnessMap: tech.roughnessMap,
+          metalnessMap: tech.metalnessMap,
           ...(useCircuit ? { emissiveMap: tech.emissiveMap } : {}),
         }
       : {}),
@@ -182,40 +194,82 @@ export function buildRoster60UnitModel(
   const primaryGlowColor = teamColorNum || FACTIONS[facId].primaryColor;
   const profileSecondaryColor = hexToNum(profile.motionDna.secondaryGlowHex, style.accentColor);
 
-  const techKind: UnitTechSurfaceKind = facId === FactionId.PhantomOrder ? 'cyber' : 'armor';
+  const ultra = FACTION_ULTRA_STYLES[facId];
+  const techKind: UnitTechSurfaceKind = ultra.surfaceKind;
   const hullMat = makeMat(
     style.hullColor,
-    style.roughness,
-    style.metalness,
+    ultra.roughness,
+    ultra.metalness,
     0x000000,
     0,
     techKind,
     primaryGlowColor,
-    0.26,
+    0.3,
+    ultra.clearcoat * 0.72,
+    ultra.clearcoatRoughness + 0.05,
+    ultra.iridescence * 0.8,
+    ultra.envMapIntensity,
+    ultra.normalScale,
   );
   const plateMat = makeMat(
     style.plateColor,
-    style.roughness + 0.04,
-    style.metalness - 0.06,
+    Math.max(0.14, ultra.roughness - 0.04),
+    Math.min(0.94, ultra.metalness + 0.04),
     0x000000,
     0,
     techKind,
     profileSecondaryColor,
-    0.34,
+    0.38,
+    ultra.clearcoat,
+    ultra.clearcoatRoughness,
+    ultra.iridescence,
+    ultra.envMapIntensity * 1.06,
+    ultra.normalScale,
   );
-  const darkMetal = makeMat(0x161b26, 0.58, 0.7, 0x000000, 0, techKind);
-  const gunmetal = makeMat(0x2a3547, 0.36, 0.86, 0x000000, 0, techKind);
-  const glowPrimary = makeGlowMat(primaryGlowColor, 0.78);
-  const glowAccent = makeGlowMat(style.accentColor, 0.72);
-  const glowProfile = makeGlowMat(profileSecondaryColor, 0.84);
+  const darkMetal = makeMat(
+    0x141923,
+    0.44,
+    0.84,
+    0x000000,
+    0,
+    techKind,
+    undefined,
+    0,
+    0.25,
+    0.35,
+    0,
+    1.18,
+    0.72,
+  );
+  const gunmetal = makeMat(
+    ultra.chromeTrimHex,
+    0.16,
+    0.94,
+    0x000000,
+    0,
+    techKind,
+    undefined,
+    0,
+    0.85,
+    0.1,
+    ultra.iridescence * 0.35,
+    1.48,
+    0.6,
+  );
+  const glowPrimary = makeGlowMat(primaryGlowColor, 0.92);
+  const glowAccent = makeGlowMat(style.accentColor, 0.86);
+  const glowProfile = makeGlowMat(profileSecondaryColor, 0.96);
   const glassMat = new THREE.MeshPhysicalMaterial({
-    color: 0x092234,
-    roughness: 0.08,
-    metalness: 0.35,
+    color: 0x071e30,
+    roughness: 0.05,
+    metalness: 0.42,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.08,
+    clearcoatRoughness: 0.04,
+    iridescence: Math.max(0.38, ultra.iridescence),
+    iridescenceIOR: 1.5,
+    envMapIntensity: 1.62,
     emissive: profileSecondaryColor,
-    emissiveIntensity: 0.34,
+    emissiveIntensity: 0.42,
   });
 
   const cloakMaterials: THREE.Material[] = tpl.canCloak ? [hullMat, plateMat, darkMetal] : [];

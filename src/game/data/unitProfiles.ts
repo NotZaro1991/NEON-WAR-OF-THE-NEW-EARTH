@@ -1,15 +1,6 @@
-import {
-  RTS_VOICE_CATEGORY_LABELS_TH,
-  RtsVoiceCategory,
-  UnitVoiceRole,
-} from '../audio/ThaiRtsVoiceEngine';
 import { BUILDING_TEMPLATES, BuildingTypeId } from './buildingTemplates';
 import { FACTIONS, FactionId } from './factions';
-
-const UPLOADED_NEO_CORPS_PORTRAIT = '/assets/aistudio/NEO_CORPS_376b5578.png';
-const UPLOADED_IRON_REIGN_PORTRAIT = '/assets/aistudio/IRON_REIGN_5178005f.png';
-const UPLOADED_VOID_SYNDICATE_PORTRAIT = '/assets/aistudio/VOID_SYNDICATE_510e10a6.png';
-const UPLOADED_TITAN_FEDERATION_PORTRAIT = '/assets/aistudio/TITAN_FEDERATION_fa1e6fd3.png';
+import { TECH_UPGRADE_LIST, TechUpgradeId } from './techUpgrades';
 import {
   ArmorClass,
   DAMAGE_MATRIX,
@@ -19,6 +10,13 @@ import {
   UnitCategory,
   UnitClassId,
 } from './unitTemplates';
+
+const UPLOADED_TERRAN_PORTRAIT = '/assets/aistudio/NEO_CORPS_376b5578.png';
+const UPLOADED_NEXUS_PORTRAIT = '/assets/aistudio/IRON_REIGN_5178005f.png';
+const UPLOADED_XENOTH_PORTRAIT = '/assets/aistudio/VOID_SYNDICATE_510e10a6.png';
+const UPLOADED_NOVA_PORTRAIT = '/assets/aistudio/TITAN_FEDERATION_fa1e6fd3.png';
+
+export type UnitAudioArchetype = 'infantry' | 'vehicle' | 'mech' | 'aircraft' | 'naval';
 
 export type PortraitHudOverlayStyle =
   | 'crosshair_lock'
@@ -39,47 +37,181 @@ export type PortraitParticleStyle =
   | 'data_rain';
 
 export interface PortraitMotionDNA {
-  /** Unique deterministic signature code shown in profile telemetry */
   dnaCode: string;
-  /** Idle head animation duration in seconds (unique per unit) */
   idleDurationSec: number;
-  /** Talking animation cadence duration in seconds */
-  talkDurationSec: number;
-  /** Negative animation delay so simultaneous portraits never sync identically */
   phaseOffsetSec: number;
-  /** Horizontal head pan amplitude in px */
   panX: number;
-  /** Vertical breathing amplitude in px */
   panY: number;
-  /** Y-axis head turn angle in degrees */
   yawDeg: number;
-  /** X-axis head nod tilt in degrees */
   pitchDeg: number;
-  /** Base zoom scale for framing variation */
   baseScale: number;
-  /** Horizontal image flip (true/false) for visual silhouette variety */
   mirrorX: boolean;
-  /** Framing focal Y percentage (0..22%) */
   focalYPercent: number;
-  /** Unique HUD overlay geometry rendered at 60fps over portrait */
   hudOverlay: PortraitHudOverlayStyle;
-  /** Unique ambient cockpit particle simulation */
   particleStyle: PortraitParticleStyle;
-  /** Number of equalizer waveform bars */
-  eqBands: number;
-  /** Radar sweep rotation speed (rad/sec) */
   radarSpeed: number;
-  /** Vertical scan beam duration in seconds */
   scanDurationSec: number;
-  /** Secondary neon glow accent unique to this unit's weapon/role */
   secondaryGlowHex: string;
-  /** Human-readable Thai motion profile label */
   motionStyleLabelTh: string;
+}
+
+export interface AaaFactionIdentityProfile {
+  factionId: FactionId;
+  factionCode: 'FACTION_01' | 'FACTION_02' | 'FACTION_03' | 'FACTION_04';
+  factionNumber: '01' | '02' | '03' | '04';
+  factionNameEn: 'NEO CORPS' | 'IRON REIGN' | 'VOID SYNDICATE' | 'TITAN FEDERATION';
+  factionNameTh: string;
+  commanderNameTh: string;
+  commanderNameEn: string;
+  archetypeTh: string;
+  doctrineTh: string;
+  visualIdentityTh: string;
+  materialPhilosophyTh: string;
+  weaponPhilosophyTh: string;
+  primaryHex: string;
+  secondaryHex: string;
+  accentHex: string;
+  masterShaderPath: string;
+}
+
+export interface AaaUnitAbilitySpec {
+  id: string;
+  nameTh: string;
+  nameEn: string;
+  cooldownSec?: number;
+  triggerTh?: string;
+  descriptionTh: string;
+}
+
+export interface AaaUnitProfileSpec {
+  unitIdentity: {
+    id: string;
+    profileNumber: number | null;
+    codeBadge: string;
+    nameTh: string;
+    nameEn: string;
+    designation: string;
+    callsign: string;
+    tier: 1 | 2 | 3 | 4;
+  };
+  factionIdentity: AaaFactionIdentityProfile;
+  unitCategory: {
+    category: UnitCategory;
+    labelTh: string;
+    labelEn: string;
+  };
+  unitClass: {
+    classId: UnitClassId;
+    roleTh: string;
+    armorClass: ArmorClass;
+    armorLabelTh: string;
+    domain: 'Ground' | 'Air' | 'Naval' | 'Orbital';
+    silhouetteClass: string;
+  };
+  model3D: {
+    meshAssetPath: string;
+    geometryPipeline: string;
+    lodCount: number;
+    naniteEnabled: boolean;
+    triangleBudget: number;
+    scaleMeters: string;
+    hardpoints: number;
+  };
+  textures: {
+    resolution: '2048x2048' | '4096x4096';
+    albedoMap: string;
+    normalMap: string;
+    ormMap: string;
+    emissiveMap: string;
+    texelDensity: string;
+  };
+  pbrMaterials: {
+    masterMaterial: string;
+    primaryFinishTh: string;
+    metallic: number;
+    roughness: number;
+    clearcoat: number;
+    emissiveHex: string;
+    emissiveStrength: number;
+  };
+  weaponConfiguration: {
+    primaryWeaponName: string;
+    weaponSystemType: string;
+    damageClass: string;
+    fireMode: string;
+    muzzleCount: number;
+    rangeMeters: number;
+    reloadSec: number;
+    splashRadius: number;
+    projectileVfx: string;
+  };
+  animationBlueprint: {
+    animBpAsset: string;
+    locomotionRig: string;
+    states: readonly string[];
+    boneCount: number;
+    ikEnabled: boolean;
+  };
+  combatStatistics: {
+    maxHp: number;
+    maxShield: number;
+    armor: number;
+    attackDamage: number;
+    dps: number;
+    attackRange: number;
+    moveSpeed: number;
+    visionRange: number;
+    fireCooldown: number;
+    popCost: number;
+  };
+  activeAbilities: AaaUnitAbilitySpec[];
+  passiveAbilities: AaaUnitAbilitySpec[];
+  visualEffects: {
+    niagaraSystemPath: string;
+    muzzleFlash: string;
+    propulsionTrail: string;
+    impactExplosion: string;
+    shieldImpact: string;
+    destructionFx: string;
+  };
+  soundEffects: {
+    sfxBankId: string;
+    archetype: UnitAudioArchetype;
+    selectCue: string;
+    moveLoopCue: string;
+    weaponFireCue: string;
+    impactCue: string;
+    destroyCue: string;
+  };
+  portraitAndIcon: {
+    artStyle: '2d_illustrated';
+    portraitAssetId: string;
+    uiIconKey: UnitClassId;
+    accentHex: string;
+  };
+  upgradeConfiguration: {
+    upgradeTrackTh: string;
+    compatibleTechIds: TechUpgradeId[];
+    maxVeterancyRank: number;
+    veterancyScalingTh: string;
+  };
+  productionRequirements: {
+    producerBuildingId: BuildingTypeId;
+    producerNameTh: string;
+    creditCost: number;
+    buildTimeSec: number;
+    techRequirementTh: string;
+    powerImpact: number;
+  };
+  unitDescription: {
+    summaryTh: string;
+    battlefieldRoleTh: string;
+    loreBriefTh: string;
+  };
 }
 
 export interface UnitProfileData {
   id: string;
-  /** 1..120 unique profile registry number for the 120 faction units (or null for buildings/commanders) */
   profileNumber: number | null;
   titleTh: string;
   codeBadge: string;
@@ -93,28 +225,106 @@ export interface UnitProfileData {
   portraitFilterCss: string;
   tacticalBioTh: string;
   motionDna: PortraitMotionDNA;
-  voiceLinesReady: string[];
-  voiceLinesOrder: string[];
-  voiceLinesCombat: string[];
-  /** Full 7-category Thai RTS voice lines (ready, select, move, attack, defend, underFire, banter) */
-  voiceLines: Record<RtsVoiceCategory, string>;
-  voiceScript7: { category: RtsVoiceCategory; labelTh: string; line: string }[];
   countersStrong: { armor: ArmorClass; labelTh: string; mult: number }[];
   countersWeak: { armor: ArmorClass; labelTh: string; mult: number }[];
+  /** Complete standardized 18-section AAA UE5 Unit Profile specification (present on all units) */
+  aaaSpec?: AaaUnitProfileSpec;
 }
 
+export const AAA_FACTION_PROFILES: Record<FactionId, AaaFactionIdentityProfile> = {
+  [FactionId.NovaAlliance]: {
+    factionId: FactionId.NovaAlliance,
+    factionCode: 'FACTION_01',
+    factionNumber: '01',
+    factionNameEn: 'NEO CORPS',
+    factionNameTh: 'กองทัพนีโอคอร์ปส',
+    commanderNameTh: 'ผู้บัญชาการ เร็น วอล์กเกอร์',
+    commanderNameEn: 'Commander Ren Walker',
+    archetypeTh: 'กองทัพมนุษย์เกราะคอมโพสิตความแม่นยำสูงและยุทโธปกรณ์เครื่องจักรกล',
+    doctrineTh: 'ทหารราบเกราะขั้นสูง รถถังหลัก ปืนใหญ่แม่นยำ และอากาศยาน VTOL',
+    visualIdentityTh: 'ไทเทเนียมขัดด้าน เกราะเซรามิกหลายชั้น และเลนส์ยุทธวิธีสีฟ้าไซอัน',
+    materialPhilosophyTh: 'Titanium Ceramic Composite · Matte Tactical Steel · Clearcoat Visor',
+    weaponPhilosophyTh: 'Kinetic Railguns · Tactical Plasma Rifles · Guided Missiles',
+    primaryHex: '#22d3ee',
+    secondaryHex: '#e2e8f0',
+    accentHex: '#38bdf8',
+    masterShaderPath: '/Game/Materials/Factions/M_NeoCorps_PBR',
+  },
+  [FactionId.IronLegion]: {
+    factionId: FactionId.IronLegion,
+    factionCode: 'FACTION_02',
+    factionNumber: '02',
+    factionNameEn: 'IRON REIGN',
+    factionNameTh: 'จักรวรรดิเหล็กไหล',
+    commanderNameTh: 'จอมพล เดรโก ไอรอนคลอว์',
+    commanderNameEn: 'Marshal Draco Ironclaw',
+    archetypeTh: 'จักรวรรดิอุตสาหกรรมหนัก หุ่นรบจักรกล และเครื่องจักรสงครามเกราะหนา',
+    doctrineTh: 'หุ่นยนต์รบหนัก รถถังถล่มป้อม และปืนใหญ่พลังงานความร้อน',
+    visualIdentityTh: 'โครงเหล็กกล้าสีดำแกรไฟต์ แกนพลังงานสีแดงชาด และข้อต่อไฮดรอลิกความแม่นยำสูง',
+    materialPhilosophyTh: 'Obsidian Gunmetal Alloy · Brushed Carbon Steel · Molten Core Emissive',
+    weaponPhilosophyTh: 'Heavy Siege Cannons · Barrage Rockets · Thermal Autocannons',
+    primaryHex: '#ef4444',
+    secondaryHex: '#27272a',
+    accentHex: '#f59e0b',
+    masterShaderPath: '/Game/Materials/Factions/M_IronReign_PBR',
+  },
+  [FactionId.PhantomOrder]: {
+    factionId: FactionId.PhantomOrder,
+    factionCode: 'FACTION_03',
+    factionNumber: '03',
+    factionNameEn: 'VOID SYNDICATE',
+    factionNameTh: 'สมาพันธ์เงาสุญญากาศ',
+    commanderNameTh: 'ราชินีแห่งเงา น็อกซ์ เอคลิปส์',
+    commanderNameEn: 'Queen of Shadows Nox Eclipse',
+    archetypeTh: 'สมาพันธ์ยุทธวิธีล่องหน สงครามอิเล็กทรอนิกส์ EMP และหน่วยลอบสังหารความเร็วสูง',
+    doctrineTh: 'นักรบล่องหน หน่วยซุ่มโจมตีความเร็วสูง ยานพรางตัว และคลื่นก่อกวน EMP',
+    visualIdentityTh: 'เกราะออบซิเดียนสีดำเงา แถบเซนเซอร์สีม่วงไวโอเลต และโครงสร้างปีกพรางตัว',
+    materialPhilosophyTh: 'Stealth Obsidian Composite · Dark Chrome · Restrained Violet Optics',
+    weaponPhilosophyTh: 'EMP Disruption Pulses · Guided Stealth Missiles · Phase Blades',
+    primaryHex: '#a855f7',
+    secondaryHex: '#18102b',
+    accentHex: '#e879f9',
+    masterShaderPath: '/Game/Materials/Factions/M_VoidSyndicate_PBR',
+  },
+  [FactionId.CrystalSyndicate]: {
+    factionId: FactionId.CrystalSyndicate,
+    factionCode: 'FACTION_04',
+    factionNumber: '04',
+    factionNameEn: 'TITAN FEDERATION',
+    factionNameTh: 'สหพันธ์ไททันคริสตัล',
+    commanderNameTh: 'จอมทัพหญิง ออโรร่า ไททัน',
+    commanderNameEn: 'Female Commander Aurora Titan',
+    archetypeTh: 'สหพันธ์เทคโนโลยีผลึกคริสตัลควอนตัมและยุทโธปกรณ์พลังงานแสงขั้นสูงสุด',
+    doctrineTh: 'เกราะคริสตัลฟื้นฟูตัวเอง ปืนใหญ่อนุภาคควอนตัม และกองเรือประจัญบานวงโคจร',
+    visualIdentityTh: 'อัลลอยด์ทองคำขาวประดับผลึกมรกตควอนตัมพร้อมวงแหวนสนามพลัง',
+    materialPhilosophyTh: 'Photonic Emerald Crystal · Polished Gold Alloy · Quantum Shield Array',
+    weaponPhilosophyTh: 'Quantum Prism Beams · Singularity Cannons · Harmonic Shield Arrays',
+    primaryHex: '#22c55e',
+    secondaryHex: '#facc15',
+    accentHex: '#34d399',
+    masterShaderPath: '/Game/Materials/Factions/M_TitanFederation_PBR',
+  },
+};
+
+export const AAA_FACTION_PROFILE_LIST: readonly AaaFactionIdentityProfile[] = [
+  AAA_FACTION_PROFILES[FactionId.NovaAlliance],
+  AAA_FACTION_PROFILES[FactionId.IronLegion],
+  AAA_FACTION_PROFILES[FactionId.PhantomOrder],
+  AAA_FACTION_PROFILES[FactionId.CrystalSyndicate],
+];
+
 export const PORTRAIT_ASSETS = {
-  neoCorps: UPLOADED_NEO_CORPS_PORTRAIT,
-  ironReign: UPLOADED_IRON_REIGN_PORTRAIT,
-  voidSyndicate: UPLOADED_VOID_SYNDICATE_PORTRAIT,
-  titanFederation: UPLOADED_TITAN_FEDERATION_PORTRAIT,
+  neoCorps: UPLOADED_TERRAN_PORTRAIT,
+  ironReign: UPLOADED_NEXUS_PORTRAIT,
+  voidSyndicate: UPLOADED_XENOTH_PORTRAIT,
+  titanFederation: UPLOADED_NOVA_PORTRAIT,
 } as const;
 
 export const FACTION_SC2_PORTRAIT_SRC: Record<FactionId, string> = {
-  [FactionId.NovaAlliance]: UPLOADED_NEO_CORPS_PORTRAIT,
-  [FactionId.IronLegion]: UPLOADED_IRON_REIGN_PORTRAIT,
-  [FactionId.PhantomOrder]: UPLOADED_VOID_SYNDICATE_PORTRAIT,
-  [FactionId.CrystalSyndicate]: UPLOADED_TITAN_FEDERATION_PORTRAIT,
+  [FactionId.NovaAlliance]: UPLOADED_TERRAN_PORTRAIT,
+  [FactionId.IronLegion]: UPLOADED_NEXUS_PORTRAIT,
+  [FactionId.PhantomOrder]: UPLOADED_XENOTH_PORTRAIT,
+  [FactionId.CrystalSyndicate]: UPLOADED_NOVA_PORTRAIT,
 };
 
 const ARMOR_LABELS_TH: Record<ArmorClass, string> = {
@@ -126,9 +336,21 @@ const ARMOR_LABELS_TH: Record<ArmorClass, string> = {
   [ArmorClass.Structure]: 'สิ่งปลูกสร้าง',
 };
 
+const CATEGORY_LABELS: Record<UnitCategory, { th: string; en: string }> = {
+  [UnitCategory.Infantry]: { th: 'ทหารราบยุทธวิธี', en: 'Infantry' },
+  [UnitCategory.Vehicle]: { th: 'ยานเกราะรบ', en: 'Armored Vehicle' },
+  [UnitCategory.Walker]: { th: 'หุ่นรบจักรกล', en: 'Assault Mech' },
+  [UnitCategory.Artillery]: { th: 'ปืนใหญ่สนับสนุน', en: 'Siege Artillery' },
+  [UnitCategory.Aircraft]: { th: 'อากาศยานรบ', en: 'Aerospace Craft' },
+  [UnitCategory.Drone]: { th: 'โดรนรบอัตโนมัติ', en: 'Autonomous Drone' },
+  [UnitCategory.Naval]: { th: 'ยุทธนาวี', en: 'Naval Vessel' },
+  [UnitCategory.Special]: { th: 'หน่วยปฏิบัติการพิเศษ', en: 'Special Ops' },
+  [UnitCategory.Experimental]: { th: 'อาวุธทดลองระดับสูง', en: 'Experimental Apex' },
+};
+
 /**
  * Ordered master list of ALL 120 Faction Units (60 Vehicle/Air/Naval + 60 Infantry)
- * guaranteeing 120 100% unique profiles (index 1..120).
+ * guaranteeing 120 100% unique standardized unit profiles (index 1..120).
  */
 export const ALL_120_FACTION_UNITS: UnitClassId[] = [
   ...FACTION_ROSTER_60[FactionId.NovaAlliance],
@@ -146,11 +368,10 @@ const UNIT_PROFILE_INDEX_MAP = new Map<UnitClassId, number>(
 );
 
 /**
- * 100% Unique Pilot / Soldier / Organism / AI Core Names mapped 1-to-1 for ALL 120 Faction Units + Core/Special Units.
- * Guarantees zero duplicate pilot names across the entire roster.
+ * 100% Unique Commander / Operator / AI Node / Bio-Strain identifiers mapped 1-to-1 across all 120+ units.
  */
-const UNIQUE_PILOT_BY_UNIT: Partial<Record<UnitClassId, string>> = {
-  // 01 · NEO CORPS (N01–N15)
+const UNIQUE_OPERATOR_BY_UNIT: Partial<Record<UnitClassId, string>> = {
+  // FACTION 01 · TERRAN DOMINION (N01–N15)
   [UnitClassId.N01]: 'ผู้กอง กวินทร์ "เอจิส-01" ภาคิน',
   [UnitClassId.N02]: 'ร.ท. ปริยฉัตร "ลิงซ์-สวิฟต์" ธนกิจ',
   [UnitClassId.N03]: 'ร.อ. ณัฐชา "เรลช็อต-03" วรเวช',
@@ -160,65 +381,65 @@ const UNIQUE_PILOT_BY_UNIT: Partial<Record<UnitClassId, string>> = {
   [UnitClassId.N07]: 'น.ต. ธีรภัทร "ฟอลคอน-เอ็กซ์" อัครเดช',
   [UnitClassId.N08]: 'น.ท. ลลิตา "สเปกตรา-สกาย" นวรัตน์',
   [UnitClassId.N09]: 'ร.อ. พชร "ไวเปอร์-แวง" วัฒนากูล',
-  [UnitClassId.N10]: 'AI โดรนควบคุม นาโน-สเก๊าต์ N10',
+  [UnitClassId.N10]: 'หน่วยนำร่องโดรน เทอร์แรน-N10',
   [UnitClassId.N11]: 'ร.อ. อริญชย์ "วัลคีรี-วีทอล" จิรวัฒน์',
   [UnitClassId.N12]: 'พลเรือตรี ศิวัช "เลเวียธาน" เดชา',
   [UnitClassId.N13]: 'น.อ. กฤตภาส "ไทรเดนต์-01" ชัยมงคล',
   [UnitClassId.N14]: 'น.ท. อนันดา "เนปจูน-ดีพ" สุวรรณ',
   [UnitClassId.N15]: 'พลเรือเอก รัชชานนท์ "ฮอไรซอน" ภักดี',
 
-  // 02 · IRON REIGN (I01–I15)
-  [UnitClassId.I01]: 'ผู้พัน อัศวิน "จักเกอร์นอท" เหล็กกล้า',
-  [UnitClassId.I02]: 'ร.อ. ธนากร "ครัชเชอร์" ผลาญปฐพี',
-  [UnitClassId.I03]: 'จ.ส.อ. คมสันต์ "เฮลฮาวด์" อัคคีเดช',
-  [UnitClassId.I04]: 'จ.ส.อ. วรพล "ไอรอนแคลด" มั่นคง',
-  [UnitClassId.I05]: 'พ.ท. เกรียงไกร "โกไลแอธ" ปฐพี',
-  [UnitClassId.I06]: 'พ.ต. สุรเดช "ดูมบริงเกอร์" กัมปนาท',
-  [UnitClassId.I07]: 'ร.อ. เจตนิพัทธ์ "วอร์ฮอว์ก" พยัคฆ์ฟ้า',
-  [UnitClassId.I08]: 'น.ท. มนัสวี "ธันเดอร์โบลต์" พสุธา',
-  [UnitClassId.I09]: 'ร.ท. ภาคภูมิ "แรปเตอร์" เวหา',
-  [UnitClassId.I10]: 'หน่วยจุดระเบิดอัตโนมัติ เฟอร์เนซ-I10',
-  [UnitClassId.I11]: 'ร.อ. กรกนก "แบนชี-สไตรก์" วายุ',
-  [UnitClassId.I12]: 'พลเรือเอก ดิเรก "เดรดนอท" พิฆาตสมุทร',
-  [UnitClassId.I13]: 'น.อ. ทศพล "มอเลอร์" คลื่นเหล็ก',
-  [UnitClassId.I14]: 'น.ท. ภูริทัต "อะบิสฮันเตอร์" นที',
-  [UnitClassId.I15]: 'จอมพลเรือ เดชฤทธิ์ "ไอรอนฟอร์เทรส"',
+  // FACTION 02 · NEXUS MACHINE (I01–I15)
+  [UnitClassId.I01]: 'แกนจักรกล NX-01 "จักเกอร์นอท"',
+  [UnitClassId.I02]: 'หน่วยบดขยี้ NX-02 "ครัชเชอร์"',
+  [UnitClassId.I03]: 'โหนดเพลิง NX-03 "เฮลฮาวด์"',
+  [UnitClassId.I04]: 'ป้อมสกัด NX-04 "ไอรอนแคลด"',
+  [UnitClassId.I05]: 'วอร์เฟรม NX-05 "โกไลแอธ"',
+  [UnitClassId.I06]: 'ระบบยิงวิถีโค้ง NX-06 "ดูมบริงเกอร์"',
+  [UnitClassId.I07]: 'โดรนขับไล่ NX-07 "วอร์ฮอว์ก"',
+  [UnitClassId.I08]: 'ยานทิ้งระเบิด NX-08 "ธันเดอร์โบลต์"',
+  [UnitClassId.I09]: 'จักรกลเวหา NX-09 "แรปเตอร์"',
+  [UnitClassId.I10]: 'หน่วยทำลายตัวเอง NX-10 "เฟอร์เนซ"',
+  [UnitClassId.I11]: 'หุ่นบินโจมตี NX-11 "แบนชี"',
+  [UnitClassId.I12]: 'เรือจักรกล NX-12 "เดรดนอท"',
+  [UnitClassId.I13]: 'เรือพิฆาต NX-13 "มอเลอร์"',
+  [UnitClassId.I14]: 'เรือดำน้ำ AI NX-14 "อะบิสฮันเตอร์"',
+  [UnitClassId.I15]: 'ป้อมลอยน้ำ NX-15 "ไอรอนฟอร์เทรส"',
 
-  // 03 · VOID SYNDICATE (V01–V15)
-  [UnitClassId.V01]: 'รหัสเงา V-01 "แฟนธอม-ไพรม์"',
-  [UnitClassId.V02]: 'สายลับความเร็ว V-02 "ไนต์เฉด"',
-  [UnitClassId.V03]: 'มือสังหาร V-03 "รีปเปอร์-เซเว่น"',
-  [UnitClassId.V04]: 'ผู้เชี่ยวชาญ EMP V-04 "แบล็กเอาต์"',
-  [UnitClassId.V05]: 'นักรบเงา V-05 "เรธ-เบลด"',
-  [UnitClassId.V06]: 'พลปืนใหญ่เงา V-06 "ไนต์ฟอลล์"',
-  [UnitClassId.V07]: 'นักบินล่องหน V-07 "ไนต์วิง"',
-  [UnitClassId.V08]: 'ผู้ทิ้งระเบิดเงา V-08 "เรเวน-เอ็กซ์"',
-  [UnitClassId.V09]: 'หน่วยโฉบเงา V-09 "โกสต์ทาลอน"',
-  [UnitClassId.V10]: 'โครงข่ายโดรนฝูง สเปกเตอร์-V10',
-  [UnitClassId.V11]: 'วิศวกรแจมเมอร์ V-11 "อีคลิปส์"',
-  [UnitClassId.V12]: 'กัปตันเงา V-12 "ดาร์กเลเวียธาน"',
-  [UnitClassId.V13]: 'ผู้การเรือพิฆาต V-13 "ไซเลนต์แฟง"',
-  [UnitClassId.V14]: 'นักล่าใต้น้ำ V-14 "อะบิสโกสต์"',
-  [UnitClassId.V15]: 'จอมทัพเงา V-15 "แชโดว์อาร์ก"',
+  // FACTION 03 · XENOTH PRIME (V01–V15)
+  [UnitClassId.V01]: 'สายพันธุ์ XN-01 "แฟนธอมไพรม์"',
+  [UnitClassId.V02]: 'นักล่าเงา XN-02 "ไนต์เฉด"',
+  [UnitClassId.V03]: 'อสูรสังหาร XN-03 "รีปเปอร์เซเว่น"',
+  [UnitClassId.V04]: 'ผู้รบกวนชีวภาพ XN-04 "แบล็กเอาต์"',
+  [UnitClassId.V05]: 'นักรบคมมีด XN-05 "เรธเบลด"',
+  [UnitClassId.V06]: 'ปืนใหญ่ชีวภาพ XN-06 "ไนต์ฟอลล์"',
+  [UnitClassId.V07]: 'ปีกเงา XN-07 "ไนต์วิง"',
+  [UnitClassId.V08]: 'ผู้โปรยสปอร์ XN-08 "เรเวนเอ็กซ์"',
+  [UnitClassId.V09]: 'เหยี่ยวเงา XN-09 "โกสต์ทาลอน"',
+  [UnitClassId.V10]: 'ฝูงชีวภาพ XN-10 "สเปกเตอร์"',
+  [UnitClassId.V11]: 'โหนดรบกวน XN-11 "อีคลิปส์"',
+  [UnitClassId.V12]: 'อสูรสมุทร XN-12 "ดาร์กเลเวียธาน"',
+  [UnitClassId.V13]: 'เขี้ยวเงียบ XN-13 "ไซเลนต์แฟง"',
+  [UnitClassId.V14]: 'เงาใต้น้ำ XN-14 "อะบิสโกสต์"',
+  [UnitClassId.V15]: 'มหาอาร์กชีวภาพ XN-15 "แชโดว์อาร์ก"',
 
-  // 04 · TITAN FEDERATION (T01–T15)
-  [UnitClassId.T01]: 'แกน AI ไททัน-ไพรม์ [NODE-01]',
-  [UnitClassId.T02]: 'โหนดคุ้มกัน การ์เดียน-AI [NODE-02]',
-  [UnitClassId.T03]: 'แกนทดลอง ควอนตัม-เอ็กซ์ [NODE-03]',
-  [UnitClassId.T04]: 'เครือข่ายป้องกัน เอจิส-กริด [NODE-04]',
-  [UnitClassId.T05]: 'ไซเบอร์ไททัน โคลอสซัส [NODE-05]',
-  [UnitClassId.T06]: 'ระบบวงโคจร เจเนซิส-อาร์ค [NODE-06]',
-  [UnitClassId.T07]: 'ปัญญาประดิษฐ์ ฟีนิกซ์-เจ็ต [NODE-07]',
-  [UnitClassId.T08]: 'แกนสุริยะ เฮลิออส-โนวา [NODE-08]',
-  [UnitClassId.T09]: 'สมองกลสามแฉก เซอร์เบอรัส [NODE-09]',
-  [UnitClassId.T10]: 'หน่วยประมวลผล ออราเคิล-T10',
-  [UnitClassId.T11]: 'ระบบบินอัตโนมัติ เซราฟ-AI [NODE-11]',
-  [UnitClassId.T12]: 'เรือธงอัตโนมัติ เวิลด์เบรกเกอร์ [T12]',
-  [UnitClassId.T13]: 'โหนดพายุ สตอร์มการ์ด-AI [T13]',
-  [UnitClassId.T14]: 'โซนาร์ควอนตัม ดีพออราเคิล [T14]',
-  [UnitClassId.T15]: 'แกนบัญชาการสูงสุด เจเนซิส-คอร์ [T15]',
+  // FACTION 04 · NOVA ASCENDANCY (T01–T15)
+  [UnitClassId.T01]: 'แกนควอนตัม NV-01 "ไททันไพรม์"',
+  [UnitClassId.T02]: 'ผู้พิทักษ์ NV-02 "การ์เดียน"',
+  [UnitClassId.T03]: 'รถถังผลึก NV-03 "ควอนตัมเอ็กซ์"',
+  [UnitClassId.T04]: 'โครงข่ายโล่ NV-04 "เอจิสกริด"',
+  [UnitClassId.T05]: 'มหาไททัน NV-05 "โคลอสซัส"',
+  [UnitClassId.T06]: 'ปืนวงโคจร NV-06 "เจเนซิสอาร์ค"',
+  [UnitClassId.T07]: 'วิหคแสง NV-07 "ฟีนิกซ์เจ็ต"',
+  [UnitClassId.T08]: 'ยานสุริยะ NV-08 "เฮลิออสโนวา"',
+  [UnitClassId.T09]: 'ไตรศูลเวหา NV-09 "เซอร์เบอรัส"',
+  [UnitClassId.T10]: 'โหนดพยากรณ์ NV-10 "ออราเคิล"',
+  [UnitClassId.T11]: 'เทวทูตแสง NV-11 "เซราฟ"',
+  [UnitClassId.T12]: 'เรือธงผลึก NV-12 "เวิลด์เบรกเกอร์"',
+  [UnitClassId.T13]: 'เรือพายุ NV-13 "สตอร์มการ์ด"',
+  [UnitClassId.T14]: 'โซนาร์แสง NV-14 "ดีพออราเคิล"',
+  [UnitClassId.T15]: 'เรือบรรทุกหลัก NV-15 "เจเนซิสคอร์"',
 
-  // 05 · NOVA FEDERATION INFANTRY (NF01–NF15)
+  // FACTION 01 INFANTRY · TERRAN DOMINION (NF01–NF15)
   [UnitClassId.NF01]: 'พลทหาร อัครวินท์ "ไรเฟิล-วัน" สุขเจริญ',
   [UnitClassId.NF02]: 'ส.ต. พีรณัฐ "สตอร์มเบรก" รัตนพล',
   [UnitClassId.NF03]: 'ส.อ. กิตติภพ "มินิกัน-ทรี" วงศ์สุวรรณ',
@@ -233,72 +454,72 @@ const UNIQUE_PILOT_BY_UNIT: Partial<Record<UnitClassId, string>> = {
   [UnitClassId.NF12]: 'ร.ท. คณิน "มิดไนต์เรนเจอร์" พรางเงา',
   [UnitClassId.NF13]: 'ร.อ. ภูวนารถ "เอ็กโซสไตรเกอร์" จักรกล',
   [UnitClassId.NF14]: 'ร.อ. วีรภัทร "ซันพลาสมา" เปลวฟ้า',
-  [UnitClassId.NF15]: 'พลจัตวา อธิป "โนวาไพรม์" บัญชาการ',
+  [UnitClassId.NF15]: 'พลจัตวา อธิป "เทอร์แรนไพรม์" บัญชาการ',
 
-  // 06 · IRON REBELLION INFANTRY (IR01–IR15)
-  [UnitClassId.IR01]: 'อาสาสมัคร ก้องภพ "สตีลฟิสต์" แนวหน้า',
-  [UnitClassId.IR02]: 'จ่าเรดเดอร์ ทรงพล "แบล็กเรด" จู่โจม',
-  [UnitClassId.IR03]: 'พลปืนกล สันติ "วูลแคน-ไฟร์" ลำกล้องร้อน',
-  [UnitClassId.IR04]: 'หน่วยทะลวง ชาญชัย "แฮมเมอร์เบรก" กำแพงแตก',
-  [UnitClassId.IR05]: 'ผู้เชี่ยวชาญซีโฟร์ ดนัย "บลาสต์คิง" ถล่มฐาน',
-  [UnitClassId.IR06]: 'พลต่อต้านรถถัง อนุชา "อาร์เมอร์คิล" เจาะเกราะ',
-  [UnitClassId.IR07]: 'ทหารเพลิง ไกรสร "อินเฟอร์โน-เซเว่น" ไฟนรก',
-  [UnitClassId.IR08]: 'ส.อ. ธีรเดช "ไอรอนช็อต" กระสุนหนัก',
-  [UnitClassId.IR09]: 'ช่างสนาม วรวิทย์ "อาร์คเวลเดอร์" ซ่อมด่วน',
-  [UnitClassId.IR10]: 'หมอรบหญิง กัญญา "สติมช็อต" กู้ชีพ',
-  [UnitClassId.IR11]: 'จอมเกราะหนัก มหิธร "ไททันวอล์ก" ไม่สะเทือน',
-  [UnitClassId.IR12]: 'นักรบคลั่ง สุริยา "เรดฟิวรี" เดือดพล่าน',
-  [UnitClassId.IR13]: 'พลเรลกัน ปรเมศวร์ "ไฮเปอร์สแลก" ทะลุเหล็ก',
-  [UnitClassId.IR14]: 'จอมวางกับดัก กฤติน "ไนต์ซาโบ" ป่วนระบบ',
-  [UnitClassId.IR15]: 'ขุนศึกเหล็ก ราชันย์ "วอร์ลอร์ด-โอเมก้า"',
+  // FACTION 02 INFANTRY · NEXUS MACHINE (IR01–IR15)
+  [UnitClassId.IR01]: 'แอนดรอยด์แนวหน้า NX-I01 "สตีลฟิสต์"',
+  [UnitClassId.IR02]: 'หุ่นจู่โจม NX-I02 "แบล็กเรด"',
+  [UnitClassId.IR03]: 'หุ่นปืนกล NX-I03 "วูลแคนไฟร์"',
+  [UnitClassId.IR04]: 'หุ่นทะลวง NX-I04 "แฮมเมอร์เบรก"',
+  [UnitClassId.IR05]: 'โดรนทำลายล้าง NX-I05 "บลาสต์คิง"',
+  [UnitClassId.IR06]: 'หุ่นเจาะเกราะ NX-I06 "อาร์เมอร์คิล"',
+  [UnitClassId.IR07]: 'จักรกลเพลิง NX-I07 "อินเฟอร์โน"',
+  [UnitClassId.IR08]: 'แอนดรอยด์หนัก NX-I08 "ไอรอนช็อต"',
+  [UnitClassId.IR09]: 'หุ่นซ่อมสนาม NX-I09 "อาร์คเวลเดอร์"',
+  [UnitClassId.IR10]: 'หน่วยฟื้นฟูนาโน NX-I10 "สติมคอร์"',
+  [UnitClassId.IR11]: 'หุ่นเกราะหนัก NX-I11 "ไททันวอล์ก"',
+  [UnitClassId.IR12]: 'จักรกลคลั่ง NX-I12 "เรดฟิวรี"',
+  [UnitClassId.IR13]: 'หุ่นเรลกัน NX-I13 "ไฮเปอร์สแลก"',
+  [UnitClassId.IR14]: 'หุ่นวางกับดัก NX-I14 "ไนต์ซาโบ"',
+  [UnitClassId.IR15]: 'ขุนศึกจักรกล NX-I15 "วอร์ลอร์ดโอเมก้า"',
 
-  // 07 · XENOTHRA SWARM INFANTRY (XS01–XS15)
-  [UnitClassId.XS01]: 'สายพันธุ์รุม สวอร์มลิง-อัลฟา [BIO-01]',
-  [UnitClassId.XS02]: 'นักล่ากรงเล็บ คลอว์สตอล์กเกอร์ [BIO-02]',
-  [UnitClassId.XS03]: 'อสูรพ่นกรด แอซิดสปิตเตอร์ [BIO-03]',
-  [UnitClassId.XS04]: 'พรานพิษ เวนอมฮันเตอร์ [BIO-04]',
-  [UnitClassId.XS05]: 'จอมมุดดิน เบอร์โรเวอร์-ไนน์ [BIO-05]',
-  [UnitClassId.XS06]: 'สปอร์ฟื้นฟู ไบโอฮีลเลอร์ [BIO-06]',
-  [UnitClassId.XS07]: 'อสูรหนาม สไปน์ชูตเตอร์ [BIO-07]',
-  [UnitClassId.XS08]: 'นักฉีกเกราะ แรเวเจอร์-เอ็กซ์ [BIO-08]',
-  [UnitClassId.XS09]: 'กระดองเหล็ก คาราเพซการ์ด [BIO-09]',
-  [UnitClassId.XS10]: 'ผู้ชักใย เว็บคาสเตอร์-ควีน [BIO-10]',
-  [UnitClassId.XS11]: 'นักกระโจน ลีปเปอร์-แรปเตอร์ [BIO-11]',
-  [UnitClassId.XS12]: 'นางพญาฝูง บรูดมาเธอร์ [BIO-12]',
-  [UnitClassId.XS13]: 'ยักษ์กลายพันธุ์ มิวแทนต์บรูต [BIO-13]',
-  [UnitClassId.XS14]: 'อสูรบรรพกาล ไบโอไททัน-รีเจน [BIO-14]',
-  [UnitClassId.XS15]: 'จ้าวรังมฤตยู ไฮฟ์โอเวอร์ลอร์ด [BIO-15]',
+  // FACTION 04 INFANTRY · NOVA ASCENDANCY (XS01–XS15)
+  [UnitClassId.XS01]: 'สายพันธุ์รุม XN-S01 "สวอร์มลิง"',
+  [UnitClassId.XS02]: 'นักล่ากรงเล็บ XN-S02 "คลอว์สตอล์กเกอร์"',
+  [UnitClassId.XS03]: 'อสูรพ่นกรด XN-S03 "แอซิดสปิตเตอร์"',
+  [UnitClassId.XS04]: 'พรานพิษ XN-S04 "เวนอมฮันเตอร์"',
+  [UnitClassId.XS05]: 'จอมมุดดิน XN-S05 "เบอร์โรเวอร์"',
+  [UnitClassId.XS06]: 'สปอร์ฟื้นฟู XN-S06 "ไบโอฮีลเลอร์"',
+  [UnitClassId.XS07]: 'อสูรหนาม XN-S07 "สไปน์ชูตเตอร์"',
+  [UnitClassId.XS08]: 'นักฉีกเกราะ XN-S08 "แรเวเจอร์"',
+  [UnitClassId.XS09]: 'กระดองเหล็ก XN-S09 "คาราเพซการ์ด"',
+  [UnitClassId.XS10]: 'ผู้ชักใย XN-S10 "เว็บคาสเตอร์"',
+  [UnitClassId.XS11]: 'นักกระโจน XN-S11 "ลีปเปอร์"',
+  [UnitClassId.XS12]: 'นางพญาฝูง XN-S12 "บรูดมาเธอร์"',
+  [UnitClassId.XS13]: 'ยักษ์กลายพันธุ์ XN-S13 "มิวแทนต์บรูต"',
+  [UnitClassId.XS14]: 'อสูรบรรพกาล XN-S14 "ไบโอไททัน"',
+  [UnitClassId.XS15]: 'จ้าวรังมฤตยู XN-S15 "ไฮฟ์โอเวอร์ลอร์ด"',
 
-  // 08 · VOID SYNDICATE INFANTRY (VS01–VS15)
-  [UnitClassId.VS01]: 'ยูนิตโดรนราบ ไซเบอร์-D01 [AI-01]',
-  [UnitClassId.VS02]: 'แอนดรอยด์รบ ออโตมาตัน-02 [AI-02]',
-  [UnitClassId.VS03]: 'หุ่นพัลส์ไรเฟิล พัลส์คอร์-03 [AI-03]',
-  [UnitClassId.VS04]: 'พลซุ่มยิงไซเบอร์ ออปติก-X04 [AI-04]',
-  [UnitClassId.VS05]: 'หุ่นเลเซอร์หนัก โฟตอนบีม-05 [AI-05]',
-  [UnitClassId.VS06]: 'ผู้เชี่ยวชาญ EMP เทสลาโหนด-06 [AI-06]',
-  [UnitClassId.VS07]: 'โดรนซ่อมนาโน รีแพร์บอต-07 [AI-07]',
-  [UnitClassId.VS08]: 'หุ่นแทรกซึม อินฟิลเทรเตอร์-08 [AI-08]',
-  [UnitClassId.VS09]: 'หน่วยเจาะระบบ ไซเบอร์แฮก-09 [AI-09]',
-  [UnitClassId.VS10]: 'โดรนบาเรีย ชิลด์เมทริกซ์-10 [AI-10]',
-  [UnitClassId.VS11]: 'หุ่นพลาสมา พลาสมาทรูเปอร์-11 [AI-11]',
-  [UnitClassId.VS12]: 'นักฆ่าข้ามมิติ เฟสแอสซาซิน-12 [AI-12]',
-  [UnitClassId.VS13]: 'จักรกลราบหนัก เฮฟวีเมค-13 [AI-13]',
-  [UnitClassId.VS14]: 'หุ่นพิฆาต เนเมซิส-ไพรม์ [AI-14]',
-  [UnitClassId.VS15]: 'มหาปัญญาประดิษฐ์ เอไอ-โอเวอร์ลอร์ด [AI-15]',
+  // FACTION 03 INFANTRY · XENOTH PRIME (VS01–VS15)
+  [UnitClassId.VS01]: 'นักรบชีวภาพ XN-V01 "ไซเบอร์สเก๊าต์"',
+  [UnitClassId.VS02]: 'องครักษ์เงา XN-V02 "ออโตมาตัน"',
+  [UnitClassId.VS03]: 'พลพัลส์สุญญากาศ XN-V03 "พัลส์คอร์"',
+  [UnitClassId.VS04]: 'พลซุ่มยิงมิติ XN-V04 "ออปติกเอ็กซ์"',
+  [UnitClassId.VS05]: 'ผู้ถือลำแสง XN-V05 "โฟตอนบีม"',
+  [UnitClassId.VS06]: 'นักรบกวนคลื่น XN-V06 "เทสลาโหนด"',
+  [UnitClassId.VS07]: 'หน่วยสมานเซลล์ XN-V07 "รีแพร์โหนด"',
+  [UnitClassId.VS08]: 'ผู้แทรกซึม XN-V08 "อินฟิลเทรเตอร์"',
+  [UnitClassId.VS09]: 'หน่วยเจาะระบบ XN-V09 "ไซเบอร์แฮก"',
+  [UnitClassId.VS10]: 'ผู้กางบาเรีย XN-V10 "ชิลด์เมทริกซ์"',
+  [UnitClassId.VS11]: 'พลพลาสมา XN-V11 "พลาสมาทรูเปอร์"',
+  [UnitClassId.VS12]: 'นักฆ่าข้ามมิติ XN-V12 "เฟสแอสซาซิน"',
+  [UnitClassId.VS13]: 'อสูรเกราะหนัก XN-V13 "เฮฟวีเมค"',
+  [UnitClassId.VS14]: 'ผู้พิฆาต XN-V14 "เนเมซิสไพรม์"',
+  [UnitClassId.VS15]: 'จอมบงการ XN-V15 "โอเวอร์ลอร์ด"',
 
   // Core & Special Units
   [UnitClassId.NeonHarvester]: 'หัวหน้าวิศวกร สินธร "คริสตัลไมเนอร์"',
   [UnitClassId.StealthCommando]: 'หน่วยรบพิเศษ โกสต์-ซีโร่ "สไนเปอร์"',
-  [UnitClassId.TeslaHoverTank]: 'ดร. ธนาธิป "เทสลา-โวลต์" อัศวเทพ',
-  [UnitClassId.ShieldAegisCarrier]: 'ร.อ. พิมพ์ชนก "เอจิส-ชิลด์" คุ้มภัย',
-  [UnitClassId.OrbitalDreadnought]: 'พลอากาศเอก วัชรินทร์ "ออร์บิทัล-วัน"',
+  [UnitClassId.TeslaHoverTank]: 'ดร. ธนาธิป "เทสลาโวลต์" อัศวเทพ',
+  [UnitClassId.ShieldAegisCarrier]: 'ร.อ. พิมพ์ชนก "เอจิสชิลด์" คุ้มภัย',
+  [UnitClassId.OrbitalDreadnought]: 'พลอากาศเอก วัชรินทร์ "ออร์บิทัลวัน"',
   [UnitClassId.AegisTank]: 'จ.ส.อ. ปริญญา "วอร์ฮอร์ส" กิตติ',
   [UnitClassId.StriderInfantry]: 'หมู่รบพิเศษ สไตรเดอร์-อัลฟา',
-  [UnitClassId.SpecterSkimmer]: 'ส.อ. ชนินทร์ "สกิมเมอร์-เจ็ต"',
-  [UnitClassId.VanguardWalker]: 'ร.ท. พงศกร "แวนการ์ด-เมค"',
-  [UnitClassId.PrismCrawler]: 'ร.อ. วิศรุต "ปริซึม-บีม"',
-  [UnitClassId.ValkyrieDrone]: 'ระบบนำร่อง วัลคีรี-โดรน',
-  [UnitClassId.ApexExperimental]: 'ผู้บัญชาการอาวุธทดลอง เอเพ็กซ์-โอเมก้า',
+  [UnitClassId.SpecterSkimmer]: 'ส.อ. ชนินทร์ "สกิมเมอร์เจ็ต"',
+  [UnitClassId.VanguardWalker]: 'ร.ท. พงศกร "แวนการ์ดเมค"',
+  [UnitClassId.PrismCrawler]: 'ร.อ. วิศรุต "ปริซึมบีม"',
+  [UnitClassId.ValkyrieDrone]: 'ระบบนำร่อง วัลคีรีโดรน',
+  [UnitClassId.ApexExperimental]: 'ผู้บัญชาการอาวุธทดลอง เอเพ็กซ์โอเมก้า',
 };
 
 const ALL_HUD_STYLES: PortraitHudOverlayStyle[] = [
@@ -353,7 +574,7 @@ function hashString(input: string): number {
     h ^= input.charCodeAt(i);
     h = Math.imul(h, 16777619);
   }
-  return Math.abs(h);
+  return h >>> 0;
 }
 
 function seededFloat(seed: number, salt: number): number {
@@ -362,9 +583,28 @@ function seededFloat(seed: number, salt: number): number {
 }
 
 /**
- * Computes a 100% unique animated portrait motion & HUD DNA signature per unit.
- * Combines deterministic hash with unit archetype/domain/weapon so NO two units share identical animation.
+ * Classifies a unit into its Sound Effects audio archetype (SFX only — zero voice acting).
  */
+export function getUnitAudioArchetype(classId: UnitClassId): UnitAudioArchetype {
+  const tpl = UNIT_TEMPLATES[classId];
+  if (!tpl) return 'vehicle';
+  if (tpl.isAircraft || tpl.category === UnitCategory.Aircraft || tpl.category === UnitCategory.Drone) {
+    return 'aircraft';
+  }
+  if (tpl.isNaval || tpl.category === UnitCategory.Naval) return 'naval';
+  if (tpl.category === UnitCategory.Walker || tpl.category === UnitCategory.Experimental) {
+    return 'mech';
+  }
+  if (
+    tpl.category === UnitCategory.Infantry ||
+    tpl.isInfantry60 ||
+    (tpl.category === UnitCategory.Special && tpl.armorClass === ArmorClass.Light)
+  ) {
+    return 'infantry';
+  }
+  return 'vehicle';
+}
+
 function computeUniqueMotionDNA(
   id: string,
   factionId: FactionId,
@@ -376,10 +616,9 @@ function computeUniqueMotionDNA(
   profileNumber: number | null = null,
 ): PortraitMotionDNA {
   const h1 = hashString(id);
-  const h2 = hashString(`${id}::motion::${factionId}`);
+  const h2 = hashString(`${id}::motion_v3::${factionId}`);
   const ord = profileNumber ?? (h1 % 120) + 1;
 
-  // Choose primary HUD geometry tailored to unit role + unique ordinal rotation
   let hudOverlay: PortraitHudOverlayStyle;
   if (isBuilding) {
     hudOverlay = h1 % 2 === 0 ? 'hex_matrix' : 'quantum_orbit';
@@ -402,27 +641,18 @@ function computeUniqueMotionDNA(
   else if (factionId === FactionId.CrystalSyndicate) particleStyle = ord % 2 === 0 ? 'quantum_shards' : 'data_rain';
   else particleStyle = ALL_PARTICLE_STYLES[ord % ALL_PARTICLE_STYLES.length];
 
-  // Golden-ratio progression ensures mathematically zero duplicate animation parameters across all 120 units
   const phi = (ord * 0.61803398875) % 1;
   const phi2 = (ord * 0.38196601125 + seededFloat(h1, 2) * 0.15) % 1;
   const idleDurationSec = Number((5.4 + ord * 0.047 + seededFloat(h1, 1) * 0.3).toFixed(2));
-  const talkDurationSec = Number((0.48 + phi2 * 0.48).toFixed(2));
   const phaseOffsetSec = Number((-(ord * 0.071 + seededFloat(h2, 3) * 0.4)).toFixed(2));
   const panX = Number((2.0 + phi * 4.8).toFixed(1));
   const panY = Number((1.3 + phi2 * 3.1).toFixed(1));
   const yawDeg = Number((2.8 + ((ord * 7) % 60) * 0.11).toFixed(1));
   const pitchDeg = Number((1.1 + ((ord * 11) % 30) * 0.09).toFixed(1));
   const baseScale = Number((1.04 + phi * 0.045).toFixed(3));
-  // Never mirror official uploaded faction portraits so text/emblems stay readable
-  const mirrorX = false;
   const focalYPercent =
-    factionId === FactionId.IronLegion
-      ? 18
-      : factionId === FactionId.PhantomOrder
-        ? 16
-        : 14;
-  const eqBands = 8 + (ord % 8);
-  const radarSpeed = Number((((ord % 2 === 0 ? 1 : -1)) * (1.2 + phi * 2.8)).toFixed(2));
+    factionId === FactionId.IronLegion ? 18 : factionId === FactionId.PhantomOrder ? 16 : 14;
+  const radarSpeed = Number((((ord % 2 === 0 ? 1 : -1) * (1.2 + phi * 2.8))).toFixed(2));
   const scanDurationSec = Number((2.0 + phi2 * 3.0).toFixed(2));
   const secondaryGlowHex = SECONDARY_GLOW_PALETTE[ord % SECONDARY_GLOW_PALETTE.length];
   const dnaCode =
@@ -433,18 +663,16 @@ function computeUniqueMotionDNA(
   return {
     dnaCode,
     idleDurationSec,
-    talkDurationSec,
     phaseOffsetSec,
     panX,
     panY,
     yawDeg,
     pitchDeg,
     baseScale,
-    mirrorX,
+    mirrorX: false,
     focalYPercent,
     hudOverlay,
     particleStyle,
-    eqBands,
     radarSpeed,
     scanDurationSec,
     secondaryGlowHex,
@@ -452,433 +680,620 @@ function computeUniqueMotionDNA(
   };
 }
 
-function getFactionPortraitForUnit(factionId: FactionId): string {
-  return FACTION_SC2_PORTRAIT_SRC[factionId] ?? PORTRAIT_ASSETS.neoCorps;
+function resolveTier(creditCost: number, category: UnitCategory): 1 | 2 | 3 | 4 {
+  if (category === UnitCategory.Experimental || creditCost >= 1200) return 4;
+  if (creditCost >= 520) return 3;
+  if (creditCost >= 220) return 2;
+  return 1;
 }
 
-function buildUniqueUnitVoiceLines(
-  unitName: string,
-  weaponType: string,
-  codeBadge: string,
-  category: UnitCategory,
-  isAircraft: boolean,
-  isNaval: boolean,
-  isHarvester: boolean,
-  canCloak: boolean,
+function buildActiveAbilities(
+  classId: UnitClassId,
   factionId: FactionId,
-): {
-  ready: string[];
-  order: string[];
-  combat: string[];
-  voiceLines: Record<RtsVoiceCategory, string>;
-  voiceScript7: { category: RtsVoiceCategory; labelTh: string; line: string }[];
-} {
-  let voiceLines: Record<RtsVoiceCategory, string>;
+): AaaUnitAbilitySpec[] {
+  const tpl = UNIT_TEMPLATES[classId];
+  const abilities: AaaUnitAbilitySpec[] = [];
 
-  if (isHarvester) {
-    voiceLines = {
-      ready: `${unitName} พร้อมขุดเจาะผลึกแร่แล้วครับ ผู้บัญชาการ!`,
-      select: 'ระบบดูดแร่คริสตัลออนไลน์เต็มร้อย รอรับพิกัดขุดเจาะครับ',
-      move: 'รับทราบ! กำลังนำรถเก็บแร่มุ่งหน้าสู่สายแร่เป้าหมาย',
-      attack: 'ไม่มีปืนใหญ่ครับ แต่พร้อมชนฝ่าเพื่อเอาแร่กลับฐาน!',
-      defend: 'ปิดแผ่นเกราะห้องบรรทุก ตรึงกำลังรอหน่วยคุ้มกันแล้วครับ!',
-      underFire: `ฉุกเฉิน! ${unitName} กำลังถูกโจมตี! ส่งกำลังมาคุ้มกันด่วน!`,
-      banter: 'ทำงานล่วงเวลาทั้งวันทั้งคืน ขอโบนัสเป็นผลึกนีออนสักก้อนนะครับผู้บัญชาการ!',
+  if (tpl.canCloak) {
+    abilities.push({
+      id: `${classId}_stealth_field`,
+      nameTh: 'เปิดม่านพรางตัวเชิงแสง',
+      nameEn: 'Active Phase Cloak',
+      cooldownSec: 18,
+      descriptionTh: 'ซ่อนตัวจากเรดาร์ศัตรูชั่วคราวและเพิ่มโบนัสโจมตีครั้งแรกจากเงามืด +35%',
+    });
+  }
+  if (tpl.isHarvester) {
+    abilities.push({
+      id: `${classId}_overclock_drill`,
+      nameTh: 'เร่งเครื่องขุดผลึกโอเวอร์ไดรฟ์',
+      nameEn: 'Cryo-Drill Overdrive',
+      cooldownSec: 25,
+      descriptionTh: 'เพิ่มความเร็วการสกัดแร่ +40% เป็นเวลา 10 วินาทีพร้อมกางเกราะเสริมห้องบรรทุก',
+    });
+  }
+  if ((tpl.repairAuraHpPerSec ?? 0) > 0 || (tpl.shieldAuraPerSec ?? 0) > 0) {
+    const isShieldAura = (tpl.shieldAuraPerSec ?? 0) > 0;
+    abilities.push({
+      id: `${classId}_nano_pulse`,
+      nameTh: isShieldAura ? 'ขยายโดมโล่พลังงานสนับสนุน' : 'ลำแสงซ่อมแซมนาโนฉุกเฉิน',
+      nameEn: isShieldAura ? 'Aegis Shield Projection' : 'Nano-Repair Surge',
+      cooldownSec: 20,
+      descriptionTh: 'ฟื้นฟูโล่พลังงานและซ่อมแซมโครงสร้างให้หน่วยฝ่ายเดียวกันในรัศมีรอบตัวทันที',
+    });
+  }
+  if (tpl.splashRadius > 0.6 || tpl.category === UnitCategory.Artillery) {
+    abilities.push({
+      id: `${classId}_barrage_salvo`,
+      nameTh: 'ระดมยิงถล่มพิกัด',
+      nameEn: 'Saturation Barrage',
+      cooldownSec: 28,
+      descriptionTh: 'ยิงชุดกระสุนแรงระเบิดสูงต่อเนื่องขยายรัศมีทำลายล้างใส่แนวรับและอาคารศัตรู',
+    });
+  }
+  if (tpl.isAircraft) {
+    abilities.push({
+      id: `${classId}_afterburner`,
+      nameTh: 'เร่งเครื่องไอพ่นหลบหลีก',
+      nameEn: 'Tactical Afterburner',
+      cooldownSec: 16,
+      descriptionTh: 'เพิ่มความเร็วบิน +35% และปล่อยพลุเบี่ยงเบนมิสไซล์ต่อต้านอากาศยาน',
+    });
+  }
+  if (abilities.length === 0) {
+    const factionFallback: Record<FactionId, AaaUnitAbilitySpec> = {
+      [FactionId.NovaAlliance]: {
+        id: `${classId}_tactical_lock`,
+        nameTh: 'ล็อกเป้าแม่นยำเทอร์แรน',
+        nameEn: 'Precision Targeting Link',
+        cooldownSec: 22,
+        descriptionTh: 'เพิ่มความแม่นยำและอัตรายิงอาวุธหลัก +20% เป็นเวลา 8 วินาที',
+      },
+      [FactionId.IronLegion]: {
+        id: `${classId}_overcharge_core`,
+        nameTh: 'โอเวอร์โหลดแกนเตาปฏิกรณ์',
+        nameEn: 'Nexus Core Overdrive',
+        cooldownSec: 24,
+        descriptionTh: 'เร่งพลังงานแกนจักรกลเพิ่มพลังโจมตี +25% และต้านทานแรงกระแทก',
+      },
+      [FactionId.PhantomOrder]: {
+        id: `${classId}_bio_surge`,
+        nameTh: 'กระตุ้นต่อมชีวภาพเซนอธ',
+        nameEn: 'Xenoth Adrenal Surge',
+        cooldownSec: 18,
+        descriptionTh: 'เร่งความเร็วเคลื่อนที่และอัตรายิงอาวุธชีวภาพ +22% ชั่วคราว',
+      },
+      [FactionId.CrystalSyndicate]: {
+        id: `${classId}_prism_aegis`,
+        nameTh: 'ขยายม่านผลึกควอนตัม',
+        nameEn: 'Harmonic Prism Barrier',
+        cooldownSec: 26,
+        descriptionTh: 'ฟื้นฟูโล่พลังงานทันที 35% และสะท้อนความเสียหายส่วนหนึ่งกลับใส่ผู้โจมตี',
+      },
     };
-  } else if (canCloak) {
-    voiceLines = {
-      ready: `${unitName} เปิดระบบพรางตัวสมบูรณ์... เงียบสงัดไร้ร่องรอย`,
-      select: `ช่องสื่อสารเข้ารหัสเปิดแล้ว อาวุธ${weaponType}พร้อมปลิดชีพในเงามืด`,
-      move: 'รับทราบ แทรกซึมเข้าสู่พิกัดเป้าหมายโดยไม่มีใครจับสัญญาณได้',
-      attack: `ล็อกเป้าสังหาร! ยิง${weaponType}จากมุมมืด ศัตรูไม่ทันรู้ตัวแน่!`,
-      defend: 'ซุ่มเงียบตรึงแนวป้องกัน ใครก้าวเข้ามาในระยะจะไม่รอดออกไป',
-      underFire: 'สนามพรางตัวถูกรบกวน! เรากำลังปะทะ เปลี่ยนตำแหน่งด่วน!',
-      banter: 'ผู้บัญชาการคลิกหาผมเจอได้ไงครับเนี่ย ระบบพรางตัวผมแพงนะครับ!',
-    };
-  } else if (isNaval) {
-    voiceLines = {
-      ready: `${unitName} สะพานเดินเรือออนไลน์! น่านน้ำนี้อยู่ในการควบคุมของเรา`,
-      select: `ระบบโซนาร์และป้อม${weaponType}พร้อมรับคำสั่ง ผู้บัญชาการ`,
-      move: 'เดินเครื่องเต็มกำลัง! หันหัวเรือมุ่งหน้าสู่พิกัดยุทธนาวีทันที',
-      attack: `เปิดฉากระดมยิงด้วย${weaponType}! จมกองเรือศัตรูให้สิ้นซาก!`,
-      defend: 'ตั้งกระบวนรบปิดอ่าว กางโล่ป้องกันกองเรือไม่ให้ใครรุกล้ำ!',
-      underFire: `คำเตือน! กราบเรือ${unitName}ถูกยิง ปิดผนึกห้องกันน้ำด่วน!`,
-      banter: 'คลื่นลมแรงขนาดนี้ ถ้าไม่เมาเรือก็พร้อมยิงตอร์ปิโดทั้งวันครับ!',
-    };
-  } else if (isAircraft) {
-    voiceLines = {
-      ready: `${unitName} สแตนด์บายบนน่านฟ้า! เครื่องยนต์ไอพ่นพร้อมทะยาน`,
-      select: `เรดาร์น่านฟ้าปลอดโปร่ง ระบบ${weaponType}พร้อมปฏิบัติการ`,
-      move: 'เร่งเครื่องเต็มสปีด! กำลังบินโฉบเข้าสู่พิกัดในสาม สอง หนึ่ง!',
-      attack: `ล็อกเป้าหมายแล้ว! ทิ้งระดมยิง${weaponType} ระวังฟ้าถล่มได้เลย!`,
-      defend: 'บินวนลาดตระเวนคุ้มกันน่านฟ้า ศัตรูบินเข้ามาโดนสอยร่วงแน่!',
-      underFire: 'ถูกเรดาร์ต่อต้านอากาศยานล็อกเป้า! ปล่อยแฟลร์หลบหลีกด่วน!',
-      banter: 'จากบนนี้มองลงไป ศัตรูตัวเล็กเท่ามดเลยครับผู้บัญชาการ!',
-    };
-  } else if (category === UnitCategory.Artillery) {
-    voiceLines = {
-      ready: `${unitName} ตั้งฐานยิงพิสัยไกลพร้อมแล้ว ชี้เป้ามาได้เลย`,
-      select: `กระสุน${weaponType}บรรจุเต็มรังเพลิง รอพิกัดถล่มแนวรับศัตรู`,
-      move: 'รับทราบ! กำลังเคลื่อนพลเข้าจุดยุทธศาสตร์ยิงสนับสนุนระยะไกล',
-      attack: `คำนวณวิถีโค้งเสร็จสิ้น! ปล่อยฝนเหล็ก${weaponType}ถล่มให้ราบ!`,
-      defend: 'ปักขาหยั่งตรึงแนวปืนใหญ่ พร้อมยิงสกัดทุกหน่วยที่บุกเข้ามา!',
-      underFire: `ศัตรูประชิดแนวปืนใหญ่${unitName}! ต้องการแนวหน้ามาคุ้มกันด่วน!`,
-      banter: 'ระยะยิงไกลขนาดนี้ สั่งกาแฟร้อนกินรอระหว่างกระสุนลอยยังทันเลยครับ!',
-    };
-  } else if (factionId === FactionId.CrystalSyndicate) {
-    voiceLines = {
-      ready: `${unitName} ซิงโครไนซ์แกนควอนตัมเก้าสิบเก้าจุดเก้าเปอร์เซ็นต์ พร้อมรับบัญชา`,
-      select: `เครือข่ายสหพันธ์ไททันเชื่อมต่อแล้ว อาวุธ${weaponType}พร้อมปลดปล่อยพลัง`,
-      move: 'คำนวณเส้นทางยุทธศาสตร์ที่สมบูรณ์แบบที่สุด กำลังเคลื่อนพลทันที',
-      attack: `ปลดปล่อยอานุภาพ${weaponType}! เพื่อความรุ่งโรจน์แห่งสหพันธ์ไททันคริสตัล!`,
-      defend: 'กางม่านพลังคริสตัลมรกต ตรึงกำลังป้องกันป้อมปราการอย่างมั่นคง!',
-      underFire: 'โครงสร้างเกราะลดระดับ เปิดระบบฟื้นฟูนาโนและสวนกลับทันที!',
-      banter: 'การกดคำสั่งซ้ำหลายครั้งไม่ช่วยให้ควอนตัมประมวลผลเร็วขึ้นนะครับ ผู้บัญชาการ',
-    };
-  } else if (factionId === FactionId.IronLegion) {
-    voiceLines = {
-      ready: `${unitName} เกราะเหล็กพร้อมชน! สั่งลุยมาได้เลยผู้บัญชาการ!`,
-      select: `เครื่องยนต์คำรามเต็มสูบ ปืน${weaponType}พร้อมบดขยี้ทุกอย่าง!`,
-      move: 'เดินหน้าเต็มกำลัง! เหยียบให้ราบ ห้ามถอยแม้แต่ก้าวเดียว!',
-      attack: `เปิดฉากถล่มด้วย${weaponType}! ให้พวกมันรู้จักพลังของจักรวรรดิเหล็กไหล!`,
-      defend: 'ตั้งกำแพงเหล็กตรึงแนวรบ! ยิงเข้ามาเลย แค่นี้ไม่ระคายเกราะเราหรอก!',
-      underFire: `เกราะร้อนแดงแล้ว! ${unitName}กำลังปะทะหนัก ขอกำลังเสริมมาบดมันด้วยกัน!`,
-      banter: 'เกราะนี้หนาตั้งสิบนิ้ว แต่แอร์ในห้องขับเสียมาสามวันแล้วครับผู้บัญชาการ!',
-    };
-  } else if (factionId === FactionId.PhantomOrder) {
-    voiceLines = {
-      ready: `${unitName} เชื่อมต่อโครงข่ายเงาสุญญากาศแล้ว รอคำสั่งปฏิบัติการ`,
-      select: `ระบบสงครามอิเล็กทรอนิกส์และ${weaponType}ออนไลน์ พร้อมจู่โจมสายฟ้าแลบ`,
-      move: 'เคลื่อนที่ดั่งเงาไร้เสียง เข้าสู่พิกัดยุทธศาสตร์ทันที',
-      attack: `เจาะระบบป้องกันศัตรู! ระดมยิง${weaponType}ดับไฟพวกมันให้หมด!`,
-      defend: 'กางสนามรบกวนสัญญาณตรึงแนวป้องกัน ตรวจจับทุกการเคลื่อนไหวแล้ว',
-      underFire: 'สัญญาณรบกวนสูง! เราถูกโจมตีหนัก เร่งตั้งโล่พลังงานสวนกลับ!',
-      banter: 'ข้อมูลการคลิกของผู้บัญชาการถูกบันทึกไว้ในเซิร์ฟเวอร์เงาหมดแล้วนะครับ...',
-    };
-  } else {
-    voiceLines = {
-      ready: `${unitName} พร้อมรับคำสั่งแล้วครับ ผู้บัญชาการ!`,
-      select: `ระบบอาวุธ${weaponType}และโล่พลังงานออนไลน์เต็มร้อย สั่งมาได้เลย!`,
-      move: 'รับทราบ! จัดรูปขบวนรบ มุ่งหน้าสู่พิกัดยุทธศาสตร์เต็มกำลัง!',
-      attack: `ล็อกเป้าศัตรูแล้ว! เปิดฉากระดมยิง${weaponType}ทำลายล้างให้สิ้นซาก!`,
-      defend: 'ตั้งแนวป้องกันแน่นหนา! กางโล่พลังงาน ไม่ให้ศัตรูผ่านไปได้เด็ดขาด!',
-      underFire: `ฉุกเฉิน! ${unitName}กำลังปะทะอย่างดุเดือด โล่ลดต่ำ ขอกำลังเสริมด่วน!`,
-      banter: 'ผู้บัญชาการครับ กดเรียกบ่อยขนาดนี้ ถ้าจบศึกนี้ต้องมีเลี้ยงฉลองให้หน่วยเรานะครับ!',
-    };
+    abilities.push(factionFallback[factionId]);
   }
 
-  const orderedCategories: RtsVoiceCategory[] = [
-    'ready',
-    'select',
-    'move',
-    'attack',
-    'defend',
-    'underFire',
-    'banter',
-  ];
+  return abilities;
+}
 
-  const voiceScript7 = orderedCategories.map((cat) => ({
-    category: cat,
-    labelTh: RTS_VOICE_CATEGORY_LABELS_TH[cat],
-    line: voiceLines[cat],
-  }));
+function buildPassiveAbilities(
+  classId: UnitClassId,
+  factionId: FactionId,
+): AaaUnitAbilitySpec[] {
+  const tpl = UNIT_TEMPLATES[classId];
+  const passives: AaaUnitAbilitySpec[] = [];
+
+  if (tpl.maxShield > 0) {
+    passives.push({
+      id: `${classId}_shield_regen`,
+      nameTh: 'โครงข่ายโล่พลังงานฟื้นฟูอัตโนมัติ',
+      nameEn: 'Regenerative Energy Shield',
+      triggerTh: 'ทำงานเมื่อพ้นการปะทะ 4 วินาที',
+      descriptionTh: `ฟื้นฟูเกราะพลังงานสูงสุด ${tpl.maxShield} หน่วยอย่างต่อเนื่องเมื่อไม่อยู่ภายใต้การยิง`,
+    });
+  }
+  if ((tpl.empDuration ?? 0) > 0) {
+    passives.push({
+      id: `${classId}_emp_disruptor`,
+      nameTh: 'คลื่นแม่เหล็กไฟฟ้าตัดระบบศัตรู',
+      nameEn: 'EMP System Disruption',
+      triggerTh: 'ทำงานเมื่อกระสุนกระทบเป้าหมาย',
+      descriptionTh: `ทำให้ระบบขับเคลื่อนและอาวุธศัตรูชะงักนาน ${tpl.empDuration} วินาที`,
+    });
+  }
+  if ((tpl.chainTargets ?? 0) > 1) {
+    passives.push({
+      id: `${classId}_arc_chain`,
+      nameTh: 'กระแสพลังงานชิ่งหลายเป้าหมาย',
+      nameEn: 'Multi-Target Arc Chain',
+      triggerTh: 'ทำงานอัตโนมัติทุกการยิง',
+      descriptionTh: `สายฟ้าพลังงานสามารถชิ่งต่อเนื่องได้สูงสุด ${tpl.chainTargets} เป้าหมายใกล้เคียง`,
+    });
+  }
+  if ((tpl.bioRegenPerSec ?? 0) > 0) {
+    passives.push({
+      id: `${classId}_bio_regen`,
+      nameTh: 'ฟื้นฟูเซลล์เนื้อเยื่ออัตโนมัติ',
+      nameEn: 'Cellular Regeneration',
+      triggerTh: 'ทำงานต่อเนื่องตลอดเวลา',
+      descriptionTh: `ฟื้นฟูพลังชีวิตอย่างต่อเนื่อง +${tpl.bioRegenPerSec} HP/วินาที`,
+    });
+  }
+
+  const factionPassive: Record<FactionId, AaaUnitAbilitySpec> = {
+    [FactionId.NovaAlliance]: {
+      id: `${classId}_terran_composite`,
+      nameTh: 'เกราะไทเทเนียมคอมโพสิต',
+      nameEn: 'Composite Ceramic Plating',
+      triggerTh: 'ติดตัวถาวร',
+      descriptionTh: 'ลดความเสียหายจากแรงระเบิดและสะเก็ดกระสุนพร้อมระบบช่วยเล็งอัตโนมัติ',
+    },
+    [FactionId.IronLegion]: {
+      id: `${classId}_nexus_chassis`,
+      nameTh: 'โครงสร้างจักรกลอัตโนมัติ',
+      nameEn: 'Autonomous AI Frame',
+      triggerTh: 'ติดตัวถาวร',
+      descriptionTh: 'ต้านทานสถานะขวัญเสียและเพิ่มความทนทานของโครงสร้างเกราะหนัก',
+    },
+    [FactionId.PhantomOrder]: {
+      id: `${classId}_xenoth_carapace`,
+      nameTh: 'เกราะไคตินปรับสภาพชีวภาพ',
+      nameEn: 'Adaptive Bio-Carapace',
+      triggerTh: 'ติดตัวถาวร',
+      descriptionTh: 'เคลื่อนที่รวดเร็วในภูมิประเทศขรุขระและฟื้นฟูเซลล์เนื้อเยื่ออย่างช้าๆ',
+    },
+    [FactionId.CrystalSyndicate]: {
+      id: `${classId}_nova_resonance`,
+      nameTh: 'การสั่นพ้องผลึกควอนตัม',
+      nameEn: 'Quantum Crystal Resonance',
+      triggerTh: 'ติดตัวถาวร',
+      descriptionTh: 'ฟื้นฟูพลังชีวิตอัตโนมัติและเพิ่มประสิทธิภาพการเจาะโล่ศัตรู',
+    },
+  };
+  passives.push(factionPassive[factionId]);
+  return passives;
+}
+
+function buildAaaUnitSpec(
+  classId: UnitClassId,
+  factionId: FactionId,
+  profileNumber: number | null,
+): AaaUnitProfileSpec {
+  const tpl = UNIT_TEMPLATES[classId];
+  const factionProfile = AAA_FACTION_PROFILES[factionId];
+  const producer = BUILDING_TEMPLATES[tpl.producedBy];
+  const codeBadge = tpl.rosterCode ?? classId.slice(0, 5).toUpperCase();
+  const tier = resolveTier(tpl.creditCost, tpl.category);
+  const archetype = getUnitAudioArchetype(classId);
+  const catMeta = CATEGORY_LABELS[tpl.category] ?? { th: 'หน่วยรบ', en: 'Combat Unit' };
+
+  const domain: 'Ground' | 'Air' | 'Naval' | 'Orbital' = tpl.isAircraft
+    ? tpl.category === UnitCategory.Experimental
+      ? 'Orbital'
+      : 'Air'
+    : tpl.isNaval
+      ? 'Naval'
+      : 'Ground';
+
+  const dps = Number((tpl.damage / Math.max(0.2, tpl.attackCooldown)).toFixed(1));
+  const popCost =
+    tpl.category === UnitCategory.Experimental
+      ? 6
+      : tpl.category === UnitCategory.Walker || tpl.isNaval
+        ? 3
+        : tpl.category === UnitCategory.Infantry || tpl.isInfantry60
+          ? 1
+          : 2;
+  const isHeavyOrApex =
+    tier >= 3 ||
+    tpl.category === UnitCategory.Walker ||
+    tpl.category === UnitCategory.Experimental ||
+    Boolean(tpl.isNaval);
+
+  const factionSlug = factionProfile.factionNameEn.replace(/\s+/g, '');
+  const assetPrefix = `${factionSlug}_${codeBadge.replace(/[^A-Za-z0-9]/g, '')}`;
+
+  const materialTuning: Record<
+    FactionId,
+    { metallic: number; roughness: number; clearcoat: number; finishTh: string }
+  > = {
+    [FactionId.NovaAlliance]: {
+      metallic: 0.78,
+      roughness: 0.34,
+      clearcoat: 0.45,
+      finishTh: 'ไทเทเนียมคอมโพสิตเคลือบด้านตัดขอบเซรามิก',
+    },
+    [FactionId.IronLegion]: {
+      metallic: 0.92,
+      roughness: 0.28,
+      clearcoat: 0.2,
+      finishTh: 'เหล็กกล้าแกรไฟต์ดำปัดเงาพร้อมร่องระบายความร้อน',
+    },
+    [FactionId.PhantomOrder]: {
+      metallic: 0.35,
+      roughness: 0.26,
+      clearcoat: 0.85,
+      finishTh: 'เปลือกไคตินชีวภาพเรืองแสงพร้อมชั้นเคลือบออร์แกนิก',
+    },
+    [FactionId.CrystalSyndicate]: {
+      metallic: 0.84,
+      roughness: 0.18,
+      clearcoat: 0.95,
+      finishTh: 'อัลลอยด์ทองคำขาวผสานผลึกมรกตควอนตัมโปร่งแสง',
+    },
+  };
+  const mat = materialTuning[factionId];
+
+  const compatibleTechIds = TECH_UPGRADE_LIST.filter((t) => {
+    if (tpl.category === UnitCategory.Infantry || tpl.isInfantry60) {
+      return t.category === 'weapons' || t.category === 'armor' || t.category === 'tactics';
+    }
+    if (tpl.isAircraft) {
+      return t.category === 'weapons' || t.category === 'tactics' || t.category === 'production';
+    }
+    return t.tier <= tier + 1;
+  })
+    .slice(0, 4)
+    .map((t) => t.id);
+
+  const scaleMeters =
+    tpl.category === UnitCategory.Infantry || tpl.isInfantry60
+      ? '2.1m × 1.1m × 1.0m'
+      : tpl.category === UnitCategory.Experimental
+        ? '18.4m × 11.2m × 14.0m'
+        : tpl.isNaval
+          ? '26.0m × 8.5m × 9.2m'
+          : tpl.isAircraft
+            ? '11.5m × 9.4m × 3.8m'
+            : tpl.category === UnitCategory.Walker
+              ? '9.6m × 5.4m × 6.2m'
+              : '7.4m × 4.2m × 3.1m';
+
+  const weaponName = tpl.weaponType || 'ปืนใหญ่พลังงานยุทธวิธี';
 
   return {
-    ready: [voiceLines.ready, voiceLines.select, voiceLines.banter],
-    order: [voiceLines.move, voiceLines.attack, voiceLines.defend],
-    combat: [voiceLines.attack, voiceLines.underFire],
-    voiceLines,
-    voiceScript7,
+    unitIdentity: {
+      id: classId,
+      profileNumber,
+      codeBadge,
+      nameTh: tpl.name,
+      nameEn: tpl.designation ?? `${factionProfile.factionNameEn} ${codeBadge}`,
+      designation: tpl.designation ?? `${codeBadge} · ${catMeta.en}`,
+      callsign: UNIQUE_OPERATOR_BY_UNIT[classId] ?? `${tpl.name} · ${codeBadge}`,
+      tier,
+    },
+    factionIdentity: factionProfile,
+    unitCategory: {
+      category: tpl.category,
+      labelTh: catMeta.th,
+      labelEn: catMeta.en,
+    },
+    unitClass: {
+      classId,
+      roleTh: tpl.role,
+      armorClass: tpl.armorClass,
+      armorLabelTh: ARMOR_LABELS_TH[tpl.armorClass],
+      domain,
+      silhouetteClass:
+        tpl.category === UnitCategory.Infantry || tpl.isInfantry60
+          ? 'Humanoid Exo-Trooper'
+          : tpl.category === UnitCategory.Walker
+            ? 'Bipedal Assault Mech'
+            : tpl.isAircraft
+              ? 'Swept-Wing Aerospace'
+              : tpl.isNaval
+                ? 'Armored Warship Hull'
+                : 'Low-Profile Tracked/Hover Chassis',
+    },
+    model3D: {
+      meshAssetPath: `/Game/Units/${factionSlug}/Meshes/SKM_${assetPrefix}`,
+      geometryPipeline:
+        tpl.category === UnitCategory.Infantry || tpl.isInfantry60
+          ? 'Skeletal Mesh + Modular Armor Sockets'
+          : 'Nanite Hybrid Hull + Articulated Turret Rig',
+      lodCount: 4,
+      naniteEnabled: tpl.category !== UnitCategory.Infantry && !tpl.isInfantry60,
+      triangleBudget: isHeavyOrApex ? 68000 : tpl.category === UnitCategory.Infantry ? 24500 : 42000,
+      scaleMeters,
+      hardpoints: tier >= 3 ? 4 : tier === 2 ? 2 : 1,
+    },
+    textures: {
+      resolution: isHeavyOrApex ? '4096x4096' : '2048x2048',
+      albedoMap: `/Game/Textures/Units/${factionSlug}/T_${assetPrefix}_BaseColor`,
+      normalMap: `/Game/Textures/Units/${factionSlug}/T_${assetPrefix}_Normal`,
+      ormMap: `/Game/Textures/Units/${factionSlug}/T_${assetPrefix}_ORM`,
+      emissiveMap: `/Game/Textures/Units/${factionSlug}/T_${assetPrefix}_Emissive`,
+      texelDensity: isHeavyOrApex ? '10.24 px/cm' : '7.68 px/cm',
+    },
+    pbrMaterials: {
+      masterMaterial: factionProfile.masterShaderPath,
+      primaryFinishTh: mat.finishTh,
+      metallic: mat.metallic,
+      roughness: mat.roughness,
+      clearcoat: mat.clearcoat,
+      emissiveHex: factionProfile.primaryHex,
+      emissiveStrength: tier >= 3 ? 6.5 : 4.2,
+    },
+    weaponConfiguration: {
+      primaryWeaponName: weaponName,
+      weaponSystemType: tpl.isAircraft
+        ? 'Air-to-Surface / Air-to-Air Pod'
+        : tpl.category === UnitCategory.Artillery
+          ? 'Long-Range Ballistic / Plasma Siege'
+          : tpl.canCloak
+            ? 'Suppressed Precision Strike'
+            : 'Direct-Fire Tactical Turret',
+      damageClass: tpl.weaponType,
+      fireMode:
+        tpl.attackCooldown <= 0.65
+          ? 'Rapid Burst'
+          : tpl.splashRadius > 0.5
+            ? 'Heavy Salvo'
+            : 'Precision Single',
+      muzzleCount: tier >= 3 ? 2 : 1,
+      rangeMeters: Math.round(tpl.attackRange * 12),
+      reloadSec: Number(tpl.attackCooldown.toFixed(2)),
+      splashRadius: Number(tpl.splashRadius.toFixed(1)),
+      projectileVfx: `NS_${factionSlug}_Proj_${codeBadge}`,
+    },
+    animationBlueprint: {
+      animBpAsset: `ABP_${assetPrefix}`,
+      locomotionRig:
+        tpl.category === UnitCategory.Infantry || tpl.isInfantry60
+          ? 'Full-Body Bipedal IK + Upper-Body AimOffset'
+          : tpl.category === UnitCategory.Walker
+            ? 'Hydraulic Bipedal Foot-IK + Recoil Suspension'
+            : tpl.isAircraft
+              ? 'VTOL Thruster Vectoring + Roll Bank Rig'
+              : tpl.isNaval
+                ? 'Buoyancy Pitch-Roll + Multi-Turret Azimuth'
+                : 'Suspension Wheel/Tread Physics + Turret Recoil',
+      states: ['Idle', 'Move', 'Deploy', 'Attack', 'Damaged', 'Destroy'],
+      boneCount:
+        tpl.category === UnitCategory.Infantry || tpl.isInfantry60
+          ? 68
+          : tpl.category === UnitCategory.Walker
+            ? 54
+            : 32,
+      ikEnabled: true,
+    },
+    combatStatistics: {
+      maxHp: tpl.maxHp,
+      maxShield: tpl.maxShield,
+      armor: tpl.armor,
+      attackDamage: tpl.damage,
+      dps,
+      attackRange: tpl.attackRange,
+      moveSpeed: Number(tpl.speed.toFixed(1)),
+      visionRange: tpl.visionRange,
+      fireCooldown: Number(tpl.attackCooldown.toFixed(2)),
+      popCost,
+    },
+    activeAbilities: buildActiveAbilities(classId, factionId),
+    passiveAbilities: buildPassiveAbilities(classId, factionId),
+    visualEffects: {
+      niagaraSystemPath: `/Game/VFX/Units/${factionSlug}/NS_${assetPrefix}`,
+      muzzleFlash: `NS_Muzzle_${factionSlug}_${tier >= 3 ? 'Heavy' : 'Std'}`,
+      propulsionTrail: tpl.isAircraft
+        ? `NS_JetContrail_${factionSlug}`
+        : tpl.isNaval
+          ? 'NS_OceanWake_Foam'
+          : tpl.category === UnitCategory.Infantry || tpl.isInfantry60
+            ? 'NS_Footstep_Dust'
+            : 'NS_TreadDust_HeatHaze',
+      impactExplosion:
+        tpl.splashRadius > 0.5 ? 'NS_Explosion_Large_Blast' : 'NS_Impact_Spark_Debris',
+      shieldImpact: tpl.maxShield > 0 ? `NS_ShieldRipple_${factionSlug}` : 'NS_ArmorRicochet_Sparks',
+      destructionFx: isHeavyOrApex ? 'NS_Catastrophic_ReactorBreach' : 'NS_Vehicle_Fireball_Smoke',
+    },
+    soundEffects: {
+      sfxBankId: `SFX_${assetPrefix}`,
+      archetype,
+      selectCue: `SC_UI_Select_${archetype}`,
+      moveLoopCue: `SC_Engine_${archetype}_Loop`,
+      weaponFireCue: `SC_Weapon_${factionSlug}_${archetype}`,
+      impactCue: tpl.splashRadius > 0.5 ? 'SC_Explosion_Heavy' : 'SC_Impact_Armor',
+      destroyCue: isHeavyOrApex ? 'SC_Destroy_Massive' : 'SC_Destroy_Standard',
+    },
+    portraitAndIcon: {
+      artStyle: '2d_illustrated',
+      portraitAssetId: `TEX_2DPortrait_${assetPrefix}`,
+      uiIconKey: classId,
+      accentHex: factionProfile.primaryHex,
+    },
+    upgradeConfiguration: {
+      upgradeTrackTh: `สายวิจัย ${factionProfile.factionNameEn} · Tier ${tier}`,
+      compatibleTechIds,
+      maxVeterancyRank: 3,
+      veterancyScalingTh: 'ยศ 1–3: พลังโจมตี +12%/ขั้น · เกราะ +8%/ขั้น · ฟื้นฟูสนามรบ',
+    },
+    productionRequirements: {
+      producerBuildingId: tpl.producedBy,
+      producerNameTh: producer?.shortName ?? tpl.producedBy,
+      creditCost: tpl.creditCost,
+      buildTimeSec: tpl.buildTime,
+      techRequirementTh:
+        tier >= 4
+          ? 'ต้องมีห้องวิจัยเทคโนโลยีขั้นสูง (Tier 4)'
+          : tier === 3
+            ? 'ต้องมีห้องวิจัยเทคโนโลยี (Tier 3)'
+            : tier === 2
+              ? `ผลิตที่ ${producer?.shortName ?? 'โรงงานผลิต'} (Tier 2)`
+              : `ผลิตได้ทันทีที่ ${producer?.shortName ?? 'ค่ายผลิตพื้นฐาน'}`,
+      powerImpact: tier >= 3 ? -6 : -2,
+    },
+    unitDescription: {
+      summaryTh: `${tpl.name} (${codeBadge}) สังกัด ${factionProfile.factionNameEn} — ${tpl.role}`,
+      battlefieldRoleTh: `ปฏิบัติการระดับ Tier ${tier} ในเขต${domain === 'Air' ? 'น่านฟ้า' : domain === 'Naval' ? 'ยุทธนาวี' : domain === 'Orbital' ? 'วงโคจร' : 'ภาคพื้นดิน'} ด้วยอาวุธ${weaponName}และ${mat.finishTh}`,
+      loreBriefTh: `ออกแบบตามหลักนิยม ${factionProfile.doctrineTh} ของฝ่าย ${factionProfile.factionNameEn} เพื่อชิงความได้เปรียบเชิงยุทธวิธีในสมรภูมิ Neon War of the New Earth`,
+    },
   };
 }
 
-export function getUnitVoiceRole(unitClassId: UnitClassId): UnitVoiceRole {
-  const tpl = UNIT_TEMPLATES[unitClassId];
-  if (!tpl) return 'commander';
-  if (tpl.isHarvester) return 'harvester';
-  if (tpl.canCloak) return 'stealth';
-  if (tpl.isNaval) return 'naval';
-  if (tpl.isAircraft) return 'air';
-  if (tpl.category === UnitCategory.Artillery) return 'artillery';
-  if (tpl.isInfantry60 || tpl.category === UnitCategory.Infantry) return 'infantry';
-  if (
-    unitClassId === UnitClassId.VanguardWalker ||
-    unitClassId === UnitClassId.N02 ||
-    unitClassId === UnitClassId.N03 ||
-    unitClassId === UnitClassId.I03 ||
-    unitClassId === UnitClassId.I04 ||
-    unitClassId === UnitClassId.V03 ||
-    unitClassId === UnitClassId.T02 ||
-    unitClassId === UnitClassId.T03 ||
-    /walker|mech|titan|colossus|หุ่น|จักรกล/i.test(`${tpl.name} ${tpl.designation} ${tpl.role}`)
-  ) {
-    return 'mech';
-  }
-  return 'tank';
-}
-
-const PROFILE_CACHE = new Map<string, UnitProfileData>();
+const UNIT_PROFILE_CACHE = new Map<string, UnitProfileData>();
 
 export function getUnitProfile(
-  unitClassId: UnitClassId,
+  classId: UnitClassId,
   fallbackFactionId: FactionId = FactionId.NovaAlliance,
 ): UnitProfileData {
-  const cacheKey = `u:${unitClassId}:${fallbackFactionId}`;
-  const cached = PROFILE_CACHE.get(cacheKey);
+  const tpl = UNIT_TEMPLATES[classId];
+  const factionId = tpl?.factionOnly ?? fallbackFactionId;
+  const cacheKey = `aaa_v3::${classId}::${factionId}`;
+  const cached = UNIT_PROFILE_CACHE.get(cacheKey);
   if (cached) return cached;
 
-  const tpl = UNIT_TEMPLATES[unitClassId];
-  const factionId = tpl.factionOnly ?? fallbackFactionId;
   const faction = FACTIONS[factionId];
-  const seed = hashString(`${unitClassId}::${tpl.designation}`);
-  const codeBadge = tpl.rosterCode ?? tpl.designation.slice(0, 6).toUpperCase();
+  const factionProfile = AAA_FACTION_PROFILES[factionId];
+  const profileNumber = UNIT_PROFILE_INDEX_MAP.get(classId) ?? null;
+  const codeBadge = tpl.rosterCode ?? classId.slice(0, 5).toUpperCase();
 
-  const pilotNameTh =
-    UNIQUE_PILOT_BY_UNIT[unitClassId] ??
-    `ผู้บัญชาการหน่วย ${codeBadge} "${tpl.name}"`;
-
-  const isNaval = Boolean(tpl.isNaval);
-  const isAir = Boolean(tpl.isAircraft);
-  const isHarvester = Boolean(tpl.isHarvester);
-
-  const pilotRankTh = isNaval
-    ? 'ผู้บังคับการเรือรบ'
-    : isAir
-      ? 'นักบินขับไล่ยุทธวิธี'
-      : tpl.category === UnitCategory.Walker || tpl.category === UnitCategory.Experimental
-        ? 'ผู้ควบคุมหุ่นรบหนัก'
-        : isHarvester
-          ? 'หัวหน้าชุดสกัดทรัพยากร'
-          : 'ผู้บัญชาการยานเกราะ';
-
-  const isInfantry60 = Boolean(tpl.isInfantry60);
-  const infTier = tpl.infantryTier ?? 1;
-  const infDivName =
-    tpl.infantryDivisionId === 'nova_federation'
-      ? 'กองทัพโนวา'
-      : tpl.infantryDivisionId === 'iron_rebellion'
-        ? 'กองกำลังเหล็กกล้า'
-        : tpl.infantryDivisionId === 'xenothra_swarm'
-          ? 'ฝูงชีวภาพซีโนธรา'
-          : tpl.infantryDivisionId === 'void_syndicate'
-            ? 'เครือข่ายเงาสุญญากาศ'
-            : faction.name;
-
-  const profileNumber = UNIT_PROFILE_INDEX_MAP.get(unitClassId) ?? null;
-
-  const squadronTh = isInfantry60
-    ? `กองร้อยทหารราบที่ ${String(profileNumber ?? (seed % 60) + 1).padStart(2, '0')} · ระดับ ${infTier} · ${infDivName}`
-    : isNaval
-      ? `กองเรือยุทธการที่ ${String(profileNumber ?? (seed % 15) + 1).padStart(2, '0')} · ${faction.name}`
-      : isAir
-        ? `ฝูงบินจู่โจมที่ ${String(profileNumber ?? (seed % 29) + 11).padStart(2, '0')} · ${faction.name}`
-        : `กองพันยานเกราะที่ ${String(profileNumber ?? (seed % 19) + 1).padStart(2, '0')} · ${faction.name}`;
-
-  // Guaranteed unique tactical radio frequency across all 120 units
-  const commChannel =
-    profileNumber !== null
-      ? `คลื่น ${100 + profileNumber}.${(profileNumber % 9) + 1} MHz`
-      : `คลื่น ${String((seed % 89) + 10)}.${(seed % 9) + 1} MHz`;
-
-  const matrixRow = DAMAGE_MATRIX[tpl.weaponType];
-  const countersStrong: UnitProfileData['countersStrong'] = [];
-  const countersWeak: UnitProfileData['countersWeak'] = [];
-
-  (Object.keys(matrixRow) as ArmorClass[]).forEach((armor) => {
-    const mult = matrixRow[armor];
-    if (mult >= 1.15) {
-      countersStrong.push({ armor, labelTh: ARMOR_LABELS_TH[armor], mult });
-    } else if (mult <= 0.9) {
-      countersWeak.push({ armor, labelTh: ARMOR_LABELS_TH[armor], mult });
-    }
-  });
+  const matrix = DAMAGE_MATRIX[tpl.weaponType];
+  const countersStrong: { armor: ArmorClass; labelTh: string; mult: number }[] = [];
+  const countersWeak: { armor: ArmorClass; labelTh: string; mult: number }[] = [];
+  if (matrix) {
+    (Object.keys(matrix) as ArmorClass[]).forEach((armor) => {
+      const mult = matrix[armor];
+      if (mult >= 1.15) {
+        countersStrong.push({ armor, labelTh: ARMOR_LABELS_TH[armor], mult });
+      } else if (mult <= 0.78) {
+        countersWeak.push({ armor, labelTh: ARMOR_LABELS_TH[armor], mult });
+      }
+    });
+  }
   countersStrong.sort((a, b) => b.mult - a.mult);
   countersWeak.sort((a, b) => a.mult - b.mult);
 
-  const voices = buildUniqueUnitVoiceLines(
-    tpl.name,
-    tpl.weaponType,
-    codeBadge,
-    tpl.category,
-    isAir,
-    isNaval,
-    isHarvester,
-    Boolean(tpl.canCloak),
-    factionId,
-  );
-
   const motionDna = computeUniqueMotionDNA(
-    unitClassId,
+    classId,
     factionId,
     tpl.category,
-    isAir,
-    isNaval,
+    Boolean(tpl.isAircraft),
+    Boolean(tpl.isNaval),
     Boolean(tpl.canCloak),
     false,
     profileNumber,
   );
 
-  const abilityText = tpl.specialAbilityLabel ? ` ${tpl.specialAbilityLabel}` : '';
-  const tacticalBioTh = isInfantry60
-    ? `${tpl.name} (${tpl.designation}) สังกัด${infDivName} — ${tpl.role} อาวุธหลัก${tpl.weaponType} ระยะยิง ${tpl.attackRange} ช่อง · พลังชีวิต ${tpl.maxHp} / โล่พลังงาน ${tpl.maxShield}.${abilityText}`
-    : `${tpl.name} (${tpl.designation}) ประจำฝ่าย${faction.name} — ${tpl.role} ติดตั้งอาวุธหลักประเภท${tpl.weaponType} ระยะยิง ${tpl.attackRange} ช่อง และโครงสร้าง${ARMOR_LABELS_TH[tpl.armorClass]} (พลังชีวิต ${tpl.maxHp}).${abilityText}`;
-
-  const effectivePilotName = UNIQUE_PILOT_BY_UNIT[unitClassId] ?? pilotNameTh;
-
-  const effectiveRankTh = isInfantry60
-    ? tpl.isCommander
-      ? 'ผู้บัญชาการสูงสุด · ระดับ 5'
-      : infTier === 4
-        ? 'หน่วยรบพิเศษ · ระดับ 4'
-        : infTier === 3
-          ? 'หน่วยรบหนัก · ระดับ 3'
-          : infTier === 2
-            ? 'ทหารเฉพาะทาง · ระดับ 2'
-            : 'ทหารราบแนวหน้า · ระดับ 1'
-    : pilotRankTh;
+  const aaaSpec = buildAaaUnitSpec(classId, factionId, profileNumber);
+  const pilotNameTh =
+    UNIQUE_OPERATOR_BY_UNIT[classId] ?? `${factionProfile.factionNameEn} · ${tpl.name}`;
 
   const profile: UnitProfileData = {
-    id: unitClassId,
+    id: classId,
     profileNumber,
     titleTh: tpl.name,
     codeBadge,
     factionId,
-    pilotPortraitSrc: getFactionPortraitForUnit(factionId),
-    pilotNameTh: effectivePilotName,
-    pilotRankTh: effectiveRankTh,
-    squadronTh,
-    commChannel,
+    pilotPortraitSrc: FACTION_SC2_PORTRAIT_SRC[factionId] ?? PORTRAIT_ASSETS.neoCorps,
+    pilotNameTh,
+    pilotRankTh: `Tier ${aaaSpec.unitIdentity.tier} · ${aaaSpec.unitCategory.labelTh}`,
+    squadronTh: `${factionProfile.factionNameEn} · หน่วย ${codeBadge} (${aaaSpec.unitClass.armorLabelTh})`,
+    commChannel: `${factionProfile.factionCode} · ${codeBadge}`,
     accentHex: faction.primaryHex,
     portraitFilterCss: 'none',
-    tacticalBioTh,
+    tacticalBioTh: aaaSpec.unitDescription.summaryTh,
     motionDna,
-    voiceLinesReady: voices.ready,
-    voiceLinesOrder: voices.order,
-    voiceLinesCombat: voices.combat,
-    voiceLines: voices.voiceLines,
-    voiceScript7: voices.voiceScript7,
     countersStrong,
     countersWeak,
+    aaaSpec,
   };
 
-  PROFILE_CACHE.set(cacheKey, profile);
+  UNIT_PROFILE_CACHE.set(cacheKey, profile);
   return profile;
 }
 
+export function getAaaUnitProfile(
+  classId: UnitClassId,
+  fallbackFactionId: FactionId = FactionId.NovaAlliance,
+): AaaUnitProfileSpec {
+  return getUnitProfile(classId, fallbackFactionId).aaaSpec!;
+}
+
 export function getBuildingProfile(
-  buildingTypeId: BuildingTypeId,
+  typeId: BuildingTypeId,
   factionId: FactionId,
 ): UnitProfileData {
-  const cacheKey = `b:${buildingTypeId}:${factionId}`;
-  const cached = PROFILE_CACHE.get(cacheKey);
-  if (cached) return cached;
-
-  const tpl = BUILDING_TEMPLATES[buildingTypeId];
+  const b = BUILDING_TEMPLATES[typeId];
   const faction = FACTIONS[factionId];
-  const seed = hashString(`bld::${buildingTypeId}::${factionId}`);
-
-  const bVoiceLines: Record<RtsVoiceCategory, string> = {
-    ready: `โครงสร้าง ${tpl.shortName} ออนไลน์เต็มระบบ พร้อมปฏิบัติการ`,
-    select: 'กำลังไฟฟ้าฐานทัพเสถียร เชื่อมต่อเครือข่ายยุทธการเรียบร้อย',
-    move: 'ปรับจุดรวมพลกองทัพตามพิกัดยุทธศาสตร์ที่กำหนดแล้ว',
-    attack: 'เปิดระบบป้องกันฐานและป้อมปืนอัตโนมัติยิงสกัดศัตรู!',
-    defend: 'เร่งพลังงานเกราะโครงสร้างและเปิดระบบซ่อมแซมอัตโนมัติ',
-    underFire: `คำเตือนฉุกเฉิน! ${tpl.shortName} กำลังถูกโจมตี รีบส่งกำลังคุ้มกัน!`,
-    banter: 'โครงสร้างฐานทัพมั่นคงร้อยเปอร์เซ็นต์ แต่ระวังอย่าลืมสร้างโรงไฟฟ้าเพิ่มนะครับผู้บัญชาการ',
-  };
-  const bScript7 = (
-    ['ready', 'select', 'move', 'attack', 'defend', 'underFire', 'banter'] as RtsVoiceCategory[]
-  ).map((cat) => ({
-    category: cat,
-    labelTh: RTS_VOICE_CATEGORY_LABELS_TH[cat],
-    line: bVoiceLines[cat],
-  }));
-
-  const profile: UnitProfileData = {
-    id: buildingTypeId,
-    profileNumber: null,
-    titleTh: tpl.name,
-    codeBadge: 'ฐานทัพ',
+  const factionProfile = AAA_FACTION_PROFILES[factionId];
+  const motionDna = computeUniqueMotionDNA(
+    `building_${typeId}`,
     factionId,
-    pilotPortraitSrc: FACTION_SC2_PORTRAIT_SRC[factionId],
-    pilotNameTh: `ศูนย์ควบคุมโครงสร้าง · ${tpl.shortName}`,
-    pilotRankTh: 'ระบบปฏิบัติการฐานทัพอัตโนมัติ',
-    squadronTh: `ศูนย์บัญชาการ ${faction.name}`,
-    commChannel: `คลื่นฐาน ${String((seed % 49) + 10)}.${seed % 9} MHz`,
+    UnitCategory.Special,
+    false,
+    false,
+    false,
+    true,
+  );
+
+  return {
+    id: `building_${typeId}`,
+    profileNumber: null,
+    titleTh: b.name,
+    codeBadge: b.shortName.slice(0, 4).toUpperCase() || 'BLD',
+    factionId,
+    pilotPortraitSrc: FACTION_SC2_PORTRAIT_SRC[factionId] ?? PORTRAIT_ASSETS.neoCorps,
+    pilotNameTh: `วิศวกรฐานทัพ ${factionProfile.factionNameEn}`,
+    pilotRankTh: 'โครงสร้างยุทธศาสตร์ฐานทัพ',
+    squadronTh: `${factionProfile.factionNameEn} · ${b.shortName}`,
+    commChannel: `${factionProfile.factionCode} · BASE`,
     accentHex: faction.primaryHex,
     portraitFilterCss: 'none',
-    tacticalBioTh: `${tpl.name} — ${tpl.description} ความทนทานโครงสร้าง ${tpl.maxHp} และใช้เวลาติดตั้ง ${tpl.buildTime} วินาที`,
-    motionDna: computeUniqueMotionDNA(
-      `bld_${buildingTypeId}`,
-      factionId,
-      UnitCategory.Special,
-      false,
-      false,
-      false,
-      true,
-    ),
-    voiceLinesReady: [bVoiceLines.ready, bVoiceLines.select, bVoiceLines.banter],
-    voiceLinesOrder: [bVoiceLines.move, bVoiceLines.attack, bVoiceLines.defend],
-    voiceLinesCombat: [bVoiceLines.underFire, bVoiceLines.attack],
-    voiceLines: bVoiceLines,
-    voiceScript7: bScript7,
+    tacticalBioTh: b.description,
+    motionDna,
     countersStrong: [],
     countersWeak: [],
   };
-
-  PROFILE_CACHE.set(cacheKey, profile);
-  return profile;
 }
 
 export function getCommanderProfile(factionId: FactionId): UnitProfileData {
   const faction = FACTIONS[factionId];
-  const seed = hashString(`commander::${factionId}`);
-
-  const cmdVoiceLines: Record<RtsVoiceCategory, string> = {
-    ready: `ศูนย์บัญชาการ${faction.name}ออนไลน์ ระบบดาวเทียมพร้อมสแกนสนามรบ`,
-    select: `กองทัพ${faction.name}พร้อมรับคำสั่งทุกแนวรบ สั่งการมาได้เลยผู้บัญชาการ`,
-    move: 'ส่งพิกัดยุทธการเคลื่อนพลไปยังทุกหน่วยภาคสนามเรียบร้อยแล้ว',
-    attack: `สั่งการบุกโจมตีเต็มกำลัง! บดขยี้ฐานทัพศัตรูให้สิ้นซาก!`,
-    defend: 'ประกาศสถานะตั้งรับเต็มรูปแบบ ตรึงกำลังป้องกันฐานทัพทุกจุด!',
-    underFire: 'คำเตือน! ตรวจพบการปะทะในแนวหน้า รีบตรวจสอบแผนที่ยุทธวิธีทันที!',
-    banter: `สายด่วนผู้บัญชาการ${faction.name}พร้อมคุยเสมอครับ แต่ตอนนี้ศัตรูกำลังสร้างทัพอยู่นะครับ!`,
+  const factionProfile = AAA_FACTION_PROFILES[factionId];
+  const commanderMeta: Record<FactionId, { nameTh: string; rankTh: string }> = {
+    [FactionId.NovaAlliance]: {
+      nameTh: 'ผู้บัญชาการ เร็น วอล์กเกอร์',
+      rankTh: 'ผู้บัญชาการสูงสุด · NEO CORPS (กองทัพนีโอคอร์ปส)',
+    },
+    [FactionId.IronLegion]: {
+      nameTh: 'จอมพล เดรโก ไอรอนคลอว์',
+      rankTh: 'จอมพลเหล็กไหล · IRON REIGN (จักรวรรดิเหล็กไหล)',
+    },
+    [FactionId.PhantomOrder]: {
+      nameTh: 'ราชินีแห่งเงา น็อกซ์ เอคลิปส์',
+      rankTh: 'ราชินีแห่งเงา · VOID SYNDICATE (สมาพันธ์เงาสุญญากาศ)',
+    },
+    [FactionId.CrystalSyndicate]: {
+      nameTh: 'จอมทัพหญิง ออโรร่า ไททัน',
+      rankTh: 'จอมทัพสูงสุด · TITAN FEDERATION (สหพันธ์ไททันคริสตัล)',
+    },
   };
-  const cmdScript7 = (
-    ['ready', 'select', 'move', 'attack', 'defend', 'underFire', 'banter'] as RtsVoiceCategory[]
-  ).map((cat) => ({
-    category: cat,
-    labelTh: RTS_VOICE_CATEGORY_LABELS_TH[cat],
-    line: cmdVoiceLines[cat],
-  }));
+  const meta = commanderMeta[factionId];
+  const motionDna = computeUniqueMotionDNA(
+    `commander_${factionId}`,
+    factionId,
+    UnitCategory.Special,
+    false,
+    false,
+    false,
+    false,
+  );
 
   return {
-    id: `cmd_${factionId}`,
+    id: `commander_${factionId}`,
     profileNumber: null,
-    titleTh: `${faction.codeNumber} ${faction.name}`,
-    codeBadge: faction.shortCode,
+    titleTh: factionProfile.factionNameEn,
+    codeBadge: factionProfile.factionNumber,
     factionId,
-    pilotPortraitSrc: FACTION_SC2_PORTRAIT_SRC[factionId],
-    pilotNameTh: `ผู้บัญชาการสูงสุด · ${faction.name}`,
-    pilotRankTh: 'ศูนย์บัญชาการยุทธการสูงสุด',
-    squadronTh: faction.weaponsSummaryTh,
-    commChannel: 'คลื่นบัญชาการ 01.0 MHz',
+    pilotPortraitSrc: FACTION_SC2_PORTRAIT_SRC[factionId] ?? PORTRAIT_ASSETS.neoCorps,
+    pilotNameTh: meta.nameTh,
+    pilotRankTh: meta.rankTh,
+    squadronTh: `${factionProfile.factionNameEn} · COMMAND`,
+    commChannel: `${factionProfile.factionCode} · HQ`,
     accentHex: faction.primaryHex,
     portraitFilterCss: 'none',
-    tacticalBioTh: `${faction.tagline} — ${faction.bonusSummary}`,
-    motionDna: computeUniqueMotionDNA(
-      `commander_${factionId}`,
-      factionId,
-      UnitCategory.Special,
-      false,
-      false,
-      false,
-      true,
-    ),
-    voiceLinesReady: [cmdVoiceLines.ready, cmdVoiceLines.select, cmdVoiceLines.banter],
-    voiceLinesOrder: [cmdVoiceLines.move, cmdVoiceLines.attack, cmdVoiceLines.defend],
-    voiceLinesCombat: [cmdVoiceLines.underFire, cmdVoiceLines.attack],
-    voiceLines: cmdVoiceLines,
-    voiceScript7: cmdScript7,
+    tacticalBioTh: factionProfile.doctrineTh,
+    motionDna,
     countersStrong: [],
     countersWeak: [],
   };

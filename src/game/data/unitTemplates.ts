@@ -700,7 +700,7 @@ export const UNIT_TEMPLATES: Record<UnitClassId, UnitTemplate> = {
     isHover: false,
     isAircraft: false,
     isHarvester: true,
-    harvestCapacity: 100,
+    harvestCapacity: 60,
   },
   [UnitClassId.SpecterSkimmer]: {
     id: UnitClassId.SpecterSkimmer,

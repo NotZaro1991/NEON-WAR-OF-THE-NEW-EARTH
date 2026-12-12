@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { UNIT_TEMPLATES, UnitClassId } from '../game/data/unitTemplates';
 import { createUnitModel } from '../game/three/ProceduralModels';
+import { animateUltraUnitRig } from '../game/three/UltraUnitRigSystem';
 
 export type UnitActionAnimMode = 'idle' | 'attack' | 'defend' | 'damaged';
 
@@ -82,7 +83,7 @@ export const AnimatedUnitAction3D: React.FC<AnimatedUnitAction3DProps> = ({
     }
 
     const softGl = detectSoftwareGl(renderer);
-    renderer.setPixelRatio(softGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(softGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(width, height, false);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.22;
@@ -96,6 +97,7 @@ export const AnimatedUnitAction3D: React.FC<AnimatedUnitAction3DProps> = ({
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     scene.environment = envTex;
+    scene.environmentIntensity = 1.12;
 
     const camera = new THREE.PerspectiveCamera(34, width / height, 0.1, 40);
     const lookTarget = new THREE.Vector3(0, 0.36, 0);
@@ -150,7 +152,7 @@ export const AnimatedUnitAction3D: React.FC<AnimatedUnitAction3DProps> = ({
     // Instantiate procedural 3D unit model
     const tpl = UNIT_TEMPLATES[unitClassId];
     const unitRoot = new THREE.Group();
-    const model = createUnitModel(unitClassId, teamColorNum);
+    const model = createUnitModel(unitClassId, teamColorNum, undefined, tpl?.factionOnly);
     const box = new THREE.Box3().setFromObject(model);
     const sizeVec = new THREE.Vector3();
     const centerVec = new THREE.Vector3();
@@ -222,6 +224,7 @@ export const AnimatedUnitAction3D: React.FC<AnimatedUnitAction3DProps> = ({
     let rafId = 0;
     let swTimerId = 0;
     let lastTime = performance.now();
+    let lastRenderTime = 0;
     let elapsed = 0;
 
     const scheduleNext = () => {
@@ -229,7 +232,7 @@ export const AnimatedUnitAction3D: React.FC<AnimatedUnitAction3DProps> = ({
       if (softGl) {
         swTimerId = window.setTimeout(() => {
           if (!disposed) rafId = window.requestAnimationFrame(animate);
-        }, 65);
+        }, 70);
       } else {
         rafId = window.requestAnimationFrame(animate);
       }
@@ -237,7 +240,12 @@ export const AnimatedUnitAction3D: React.FC<AnimatedUnitAction3DProps> = ({
 
     const animate = (now: number) => {
       if (disposed) return;
-      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+      if (document.hidden || (!orbitRef.current.dragging && now - lastRenderTime < 33)) {
+        scheduleNext();
+        return;
+      }
+      lastRenderTime = now;
+      const dt = Math.min(0.06, Math.max(0.001, (now - lastTime) / 1000));
       lastTime = now;
       elapsed += dt;
 
@@ -326,6 +334,22 @@ export const AnimatedUnitAction3D: React.FC<AnimatedUnitAction3DProps> = ({
         actionLight.intensity = Math.max(0, actionLight.intensity - dt * 4);
       }
 
+      // Drive live Ultra-Futuristic mechanical rig (armor flaps, reactor core, charge coils & thrusters)
+      const activeRecoil =
+        mode === 'attack'
+          ? Math.max(0, Math.sin((((elapsed * 2.6) % 1) / 0.24) * Math.PI) * ((elapsed * 2.6) % 1 < 0.24 ? 0.9 : 0))
+          : 0;
+      animateUltraUnitRig(model, {
+        dt,
+        timeSec: elapsed,
+        speed: mode === 'attack' ? 1.8 : mode === 'idle' ? 0.6 : 0.25,
+        isMoving: Boolean(tpl?.isAircraft || tpl?.isHover) || mode === 'idle',
+        isInCombat: mode === 'attack' || mode === 'defend',
+        recoil: activeRecoil,
+        isSelected: true,
+        lodDetail: 'hero',
+      });
+
       renderer.render(scene, camera);
       scheduleNext();
     };
@@ -341,11 +365,15 @@ export const AnimatedUnitAction3D: React.FC<AnimatedUnitAction3DProps> = ({
       pmrem.dispose();
       scene.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {
-          obj.geometry?.dispose();
+          if (obj.geometry && !obj.geometry.userData?.sharedResource) {
+            obj.geometry.dispose();
+          }
           if (Array.isArray(obj.material)) {
-            obj.material.forEach((m) => m.dispose());
-          } else {
-            obj.material?.dispose();
+            obj.material.forEach((m) => {
+              if (!m.userData?.sharedResource) m.dispose();
+            });
+          } else if (obj.material && !obj.material.userData?.sharedResource) {
+            obj.material.dispose();
           }
         }
       });

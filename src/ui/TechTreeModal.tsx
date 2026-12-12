@@ -8,10 +8,13 @@ import {
   Radio,
   Shield,
   Sparkles,
+  Square,
+  Volume2,
   Wrench,
   X,
   Zap,
 } from 'lucide-react';
+import { thaiVoiceEngine, VoicePlaybackStatus } from '../game/audio/ThaiVoiceActingEngine';
 import {
   getTechDataCoreCost,
   TECH_CATEGORIES,
@@ -25,6 +28,7 @@ import {
 import { BuildingTypeId } from '../game/data/buildingTemplates';
 import { FactionId, FACTIONS } from '../game/data/factions';
 import { PLAYER_TEAM, SimulationSnapshot } from '../game/simulation/types';
+import { TechGraphicCanvas } from './TechGraphicCanvas';
 
 interface TechTreeModalProps {
   mode: 'database' | 'ingame';
@@ -107,6 +111,12 @@ export const TechTreeModal: React.FC<TechTreeModalProps> = ({
   const [selectedTechId, setSelectedTechId] = useState<TechUpgradeId>(
     TechUpgradeId.OverchargedCapacitors,
   );
+  const [voiceStatus, setVoiceStatus] = useState<VoicePlaybackStatus>({ state: 'idle' });
+
+  useEffect(() => {
+    const unsub = thaiVoiceEngine.subscribeVoiceStatus(setVoiceStatus);
+    return unsub;
+  }, []);
 
   const faction = FACTIONS[factionId];
   const unlockedSet = useMemo(
@@ -206,7 +216,7 @@ export const TechTreeModal: React.FC<TechTreeModalProps> = ({
                 {mode === 'ingame' ? 'LIVE RESEARCH MATRIX · DATA CORE EXCLUSIVE' : 'STRATEGIC TECHNOLOGY DATABASE'}
               </div>
               <h2 className="font-display text-lg font-bold tracking-wide text-white sm:text-2xl">
-                ผังวิจัยเทคโนโลยีสงคราม (25 โครงการ · 5 สายยุทธศาสตร์)
+                ผังวิจัยเทคโนโลยีสงคราม ({TECH_UPGRADE_LIST.length} โครงการ · Tier 1–4 · 5 สายยุทธศาสตร์)
               </h2>
             </div>
           </div>
@@ -261,7 +271,7 @@ export const TechTreeModal: React.FC<TechTreeModalProps> = ({
                   : 'border-slate-700/80 bg-[#0b1626] text-slate-300 hover:border-sky-500/50 hover:text-white'
               }`}
             >
-              ทุกสายวิจัย (25)
+              ทุกสายวิจัย ({TECH_UPGRADE_LIST.length})
             </button>
             {TECH_CATEGORIES.map((cat) => {
               const count = TECH_UPGRADE_LIST.filter((t) => t.category === cat.id).length;
@@ -327,6 +337,7 @@ export const TechTreeModal: React.FC<TechTreeModalProps> = ({
                 const t1 = branchTechs.filter((t) => t.tier === 1);
                 const t2 = branchTechs.filter((t) => t.tier === 2);
                 const t3 = branchTechs.filter((t) => t.tier === 3);
+                const t4 = branchTechs.filter((t) => t.tier === 4);
 
                 return (
                   <section
@@ -341,7 +352,7 @@ export const TechTreeModal: React.FC<TechTreeModalProps> = ({
                           สาย{cat.label}
                         </h3>
                         <span className="font-mono text-[11px] text-slate-400">
-                          Tier 1 → Tier 2 → Tier 3
+                          Tier 1 → Tier 2 → Tier 3{t4.length > 0 ? ' → Tier 4' : ''}
                         </span>
                       </div>
                       <div className="font-mono text-[11px] text-slate-400">
@@ -349,8 +360,8 @@ export const TechTreeModal: React.FC<TechTreeModalProps> = ({
                       </div>
                     </div>
 
-                    {/* 3-Tier Visual Progression Grid with Connector Arrows */}
-                    <div className="grid grid-cols-1 items-stretch gap-3 md:grid-cols-[1fr_20px_1fr_20px_1fr]">
+                    {/* 4-Tier Visual Progression Grid with Connector Arrows */}
+                    <div className="grid grid-cols-1 items-stretch gap-2.5 md:grid-cols-[1fr_16px_1fr_16px_1fr_16px_1fr]">
                       {/* Tier 1 Column */}
                       <div className="space-y-2">
                         <div className="font-mono text-[10px] font-bold tracking-widest text-slate-400 uppercase">
@@ -375,9 +386,9 @@ export const TechTreeModal: React.FC<TechTreeModalProps> = ({
 
                       {/* Connector 1 -> 2 */}
                       <div className="hidden items-center justify-center md:flex">
-                        <svg width="20" height="84" viewBox="0 0 20 84" className="overflow-visible">
+                        <svg width="16" height="84" viewBox="0 0 16 84" className="overflow-visible">
                           <path
-                            d="M 0 24 L 10 24 L 10 60 L 20 60 M 10 24 L 20 24"
+                            d="M 0 24 L 8 24 L 8 60 L 16 60 M 8 24 L 16 24"
                             fill="none"
                             stroke={cat.accentHex}
                             strokeOpacity="0.45"
@@ -388,7 +399,7 @@ export const TechTreeModal: React.FC<TechTreeModalProps> = ({
 
                       {/* Tier 2 Column */}
                       <div className="space-y-2">
-                        <div className="font-mono text-[10px] font-bold tracking-widest text-slate-400 uppercase">
+                        <div className="font-mono text-[10px] font-bold tracking-widest text-sky-300 uppercase">
                           TIER 2 · ขั้นสูง
                         </div>
                         {t2.map((tech) => {
@@ -413,22 +424,22 @@ export const TechTreeModal: React.FC<TechTreeModalProps> = ({
 
                       {/* Connector 2 -> 3 */}
                       <div className="hidden items-center justify-center md:flex">
-                        <svg width="20" height="84" viewBox="0 0 20 84" className="overflow-visible">
+                        <svg width="16" height="84" viewBox="0 0 16 84" className="overflow-visible">
                           <path
-                            d="M 0 42 L 20 42"
+                            d="M 0 42 L 16 42"
                             fill="none"
                             stroke={cat.accentHex}
                             strokeOpacity="0.55"
                             strokeWidth="1.8"
                           />
-                          <polygon points="15,38 20,42 15,46" fill={cat.accentHex} fillOpacity="0.7" />
+                          <polygon points="11,38 16,42 11,46" fill={cat.accentHex} fillOpacity="0.7" />
                         </svg>
                       </div>
 
                       {/* Tier 3 Column */}
                       <div className="space-y-2">
                         <div className="font-mono text-[10px] font-bold tracking-widest text-amber-300 uppercase">
-                          TIER 3 · สุดยอดเทคโนโลยี
+                          TIER 3 · ยุทธศาสตร์ขั้นสูง
                         </div>
                         {t3.map((tech) => {
                           const prereqMet = !tech.requiresTech || unlockedSet.has(tech.requiresTech);
@@ -449,6 +460,53 @@ export const TechTreeModal: React.FC<TechTreeModalProps> = ({
                           );
                         })}
                       </div>
+
+                      {/* Connector 3 -> 4 */}
+                      <div className="hidden items-center justify-center md:flex">
+                        {t4.length > 0 && (
+                          <svg width="16" height="84" viewBox="0 0 16 84" className="overflow-visible">
+                            <path
+                              d="M 0 42 L 16 42"
+                              fill="none"
+                              stroke="#FACC15"
+                              strokeOpacity="0.8"
+                              strokeWidth="2"
+                            />
+                            <polygon points="11,38 16,42 11,46" fill="#FACC15" />
+                          </svg>
+                        )}
+                      </div>
+
+                      {/* Tier 4 Column */}
+                      <div className="space-y-2">
+                        <div className="font-mono text-[10px] font-bold tracking-widest text-fuchsia-300 uppercase">
+                          TIER 4 · อภิมหาเทคโนโลยี
+                        </div>
+                        {t4.length > 0 ? (
+                          t4.map((tech) => {
+                            const prereqMet = !tech.requiresTech || unlockedSet.has(tech.requiresTech);
+                            return (
+                              <TechNodeCard
+                                key={tech.id}
+                                tech={tech}
+                                accentHex="#FACC15"
+                                mode={mode}
+                                selected={selectedTechId === tech.id}
+                                unlocked={unlockedSet.has(tech.id)}
+                                inProgress={activeResearch?.upgradeId === tech.id}
+                                progress={activeResearch?.upgradeId === tech.id ? activeResearchProgress : 0}
+                                prereqMet={prereqMet}
+                                affordable={playerDataCores >= getTechDataCoreCost(tech)}
+                                onSelect={() => handleSelectTech(tech.id)}
+                              />
+                            );
+                          })
+                        ) : (
+                          <div className="flex h-[74px] items-center justify-center border border-dashed border-slate-800/80 bg-[#050b14]/60 px-2 text-center font-mono text-[10px] text-slate-600">
+                            สายวิจัยสูงสุดที่ Tier 3
+                          </div>
+                        )}
+                      </div>
                     </div>
                   </section>
                 );
@@ -460,6 +518,7 @@ export const TechTreeModal: React.FC<TechTreeModalProps> = ({
           <aside className="flex min-h-0 flex-col border-t border-slate-800/90 bg-[#060d18] p-4 sm:p-5 lg:border-t-0 lg:border-l">
             <div className="nw-scroll min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
               <div>
+                <TechGraphicCanvas techId={selectedTech.id} size="lg" className="mb-3" />
                 <div className="flex items-center justify-between font-mono text-[11px] font-bold">
                   <span style={{ color: selectedCategoryMeta.accentHex }}>
                     {selectedTech.code} · TIER {selectedTech.tier} · สาย{selectedCategoryMeta.label}
@@ -471,9 +530,43 @@ export const TechTreeModal: React.FC<TechTreeModalProps> = ({
                     </span>
                   )}
                 </div>
-                <h3 className="mt-1 font-display text-xl font-bold text-white">
-                  {selectedTech.name}
-                </h3>
+                <div className="mt-1 flex items-start justify-between gap-2">
+                  <h3 className="font-display text-xl font-bold text-white">
+                    {selectedTech.name}
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const tag = `tech:${selectedTech.id}`;
+                      if (voiceStatus.state !== 'idle' && voiceStatus.sourceTag === tag) {
+                        thaiVoiceEngine.stopCurrentSpeech();
+                        return;
+                      }
+                      thaiVoiceEngine.speakThaiBriefing({
+                        text: `เทคโนโลยี ${selectedTech.name} ระดับที่ ${selectedTech.tier} สาย${selectedCategoryMeta.label} ${selectedTech.description} ใช้ต้นทุนวิจัย ${selectedCost} ดาต้าคอร์`,
+                        factionId,
+                        speaker: `ศูนย์วิจัยเทคโนโลยี · ${selectedTech.code}`,
+                        sourceTag: tag,
+                        force: true,
+                        useRadioFx: false,
+                      });
+                    }}
+                    className="flex shrink-0 cursor-pointer items-center gap-1 border border-cyan-400/55 bg-cyan-500/15 px-2.5 py-1 text-xs font-bold text-cyan-200 hover:bg-cyan-500/30 hover:text-white"
+                  >
+                    {voiceStatus.state !== 'idle' &&
+                    voiceStatus.sourceTag === `tech:${selectedTech.id}` ? (
+                      <>
+                        <Square className="h-3 w-3 fill-current" />
+                        หยุด
+                      </>
+                    ) : (
+                      <>
+                        <Volume2 className="h-3.5 w-3.5" />
+                        ฟังคำบรรยาย
+                      </>
+                    )}
+                  </button>
+                </div>
                 <p className="mt-1.5 text-sm leading-relaxed text-slate-300">
                   {selectedTech.description}
                 </p>
@@ -491,7 +584,13 @@ export const TechTreeModal: React.FC<TechTreeModalProps> = ({
                 <div>
                   <div className="text-[10px] text-slate-400 uppercase">ระยะเวลาวิจัย</div>
                   <div className="mt-1 text-base font-bold text-slate-100 tabular-nums">
-                    {selectedTech.researchTime} วินาที
+                    {selectedTech.researchTime >= 60
+                      ? `${Math.floor(selectedTech.researchTime / 60)} นาที${
+                          selectedTech.researchTime % 60 > 0
+                            ? ` ${selectedTech.researchTime % 60} วินาที`
+                            : ''
+                        }`
+                      : `${selectedTech.researchTime} วินาที`}
                   </div>
                 </div>
               </div>
@@ -671,58 +770,64 @@ const TechNodeCard: React.FC<TechNodeCardProps> = ({
     <button
       type="button"
       onClick={onSelect}
-      className={`relative flex w-full cursor-pointer flex-col gap-1 overflow-hidden border p-2.5 text-left transition-all ${
+      className={`relative flex w-full cursor-pointer items-center gap-2.5 overflow-hidden border p-2 text-left transition-all ${
         selected
           ? 'bg-[#10243c] text-white'
           : unlocked
             ? 'border-emerald-500/45 bg-emerald-950/25 text-emerald-100 hover:bg-emerald-950/40'
             : locked
               ? 'border-slate-800 bg-[#080f1a] text-slate-400 hover:border-slate-600'
-              : 'border-slate-700/80 bg-[#0b1728] text-slate-100 hover:border-sky-400/60 hover:bg-[#0f2036]'
+              : tech.tier === 4
+                ? 'border-fuchsia-400/60 bg-[#1a0b28] text-slate-100 hover:border-amber-300'
+                : 'border-slate-700/80 bg-[#0b1728] text-slate-100 hover:border-sky-400/60 hover:bg-[#0f2036]'
       }`}
-      style={selected ? { borderColor: accentHex, boxShadow: `0 0 14px ${accentHex}33` } : undefined}
+      style={selected ? { borderColor: accentHex, boxShadow: `0 0 14px ${accentHex}44` } : undefined}
     >
-      <div className="flex items-center justify-between gap-2 font-mono text-[10px]">
-        <span className="font-bold" style={{ color: unlocked ? '#34d399' : accentHex }}>
-          {tech.code}
-        </span>
-        <span
-          className={`flex items-center gap-1 font-bold tabular-nums ${
-            unlocked
-              ? 'text-emerald-300'
-              : mode === 'ingame' && !affordable
-                ? 'text-rose-300'
-                : 'text-cyan-300'
-          }`}
-        >
-          {unlocked ? (
-            <>
-              <CheckCircle2 className="h-3 w-3" /> สำเร็จ
-            </>
-          ) : locked ? (
-            <>
-              <Lock className="h-3 w-3 text-slate-500" /> {dcCost} DC
-            </>
-          ) : (
-            <>{dcCost} DC</>
-          )}
-        </span>
-      </div>
+      <TechGraphicCanvas techId={tech.id} size="sm" />
 
-      <div className="line-clamp-1 font-display text-xs font-bold leading-snug text-white">
-        {tech.name}
-      </div>
-
-      <div className="line-clamp-1 text-[11px] text-slate-400">{tech.description}</div>
-
-      {inProgress && (
-        <div className="mt-1 h-1.5 w-full overflow-hidden bg-slate-950">
-          <div
-            className="h-full bg-cyan-400 transition-all"
-            style={{ width: `${Math.round(progress * 100)}%` }}
-          />
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center justify-between gap-1 font-mono text-[10px]">
+          <span className="font-bold" style={{ color: unlocked ? '#34d399' : accentHex }}>
+            {tech.code}
+          </span>
+          <span
+            className={`flex items-center gap-0.5 font-bold tabular-nums ${
+              unlocked
+                ? 'text-emerald-300'
+                : mode === 'ingame' && !affordable
+                  ? 'text-rose-300'
+                  : 'text-cyan-300'
+            }`}
+          >
+            {unlocked ? (
+              <>
+                <CheckCircle2 className="h-3 w-3" /> สำเร็จ
+              </>
+            ) : locked ? (
+              <>
+                <Lock className="h-3 w-3 text-slate-500" /> {dcCost} DC
+              </>
+            ) : (
+              <>{dcCost} DC</>
+            )}
+          </span>
         </div>
-      )}
+
+        <div className="mt-0.5 line-clamp-1 font-display text-xs font-bold leading-snug text-white">
+          {tech.name}
+        </div>
+
+        <div className="line-clamp-1 text-[11px] text-slate-400">{tech.description}</div>
+
+        {inProgress && (
+          <div className="mt-1 h-1.5 w-full overflow-hidden bg-slate-950">
+            <div
+              className="h-full bg-cyan-400 transition-all"
+              style={{ width: `${Math.round(progress * 100)}%` }}
+            />
+          </div>
+        )}
+      </div>
     </button>
   );
 };

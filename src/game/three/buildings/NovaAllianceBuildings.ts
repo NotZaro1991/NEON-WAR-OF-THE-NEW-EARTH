@@ -7,6 +7,9 @@ import {
   createChamferedSlabGeo,
   createVaultArchGeo,
 } from './BuildingKit';
+import { FactionId } from '../../data/factions';
+import { buildAdvancedMineralRefinery } from './AdvancedRefineryBuilder';
+import { buildFactionNuclearPowerPlant } from './AdvancedPowerPlantBuilder';
 
 /**
  * NEO CORPS (NovaAlliance) — Parametric High-Tech / Aerospace Modernism
@@ -89,79 +92,15 @@ export function buildNovaAllianceBuilding(typeId: BuildingTypeId, ctx: BuildingB
       break;
     }
 
-    // 2. POWER REACTOR — Circular Tokamak Fusion Torus + Crystal Containment Dome
+    // 2. TITAN NUCLEAR REACTOR — Industrial Hyperboloid Cooling Tower & Containment Dome (Tier I-III)
     case BuildingTypeId.PowerReactor: {
-      addFactionPlinth(1.9, 1.9, neonCyan);
-      // 6 sleek radial white-ceramic aerospace support struts
-      for (let i = 0; i < 6; i++) {
-        const a = (i * Math.PI) / 3;
-        const strut = addMesh(new THREE.BoxGeometry(0.14, 0.56, 0.36), archConcrete, Math.cos(a) * 0.68, 0.48, Math.sin(a) * 0.68);
-        strut.rotation.y = -a + Math.PI / 2;
-        strut.rotation.x = 0.24;
-      }
-      // Horizontal Tokamak Fusion Torus Ring suspended above plinth
-      const tokamak = addMesh(new THREE.TorusGeometry(0.62, 0.19, 12, 28), brushedTitanium, 0, 0.72, 0);
-      tokamak.rotation.x = Math.PI / 2;
-      const glowRing = addMesh(new THREE.TorusGeometry(0.62, 0.055, 8, 28), neonCyan, 0, 0.9, 0, group, false);
-      glowRing.rotation.x = Math.PI / 2;
-      // Transparent dome over fusion core
-      addMesh(new THREE.SphereGeometry(0.46, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.55), domeGlass, 0, 0.86, 0);
-
-      const turbineGroup = new THREE.Group();
-      turbineGroup.position.set(0, 1.12, 0);
-      const tRing = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.032, 8, 24), neonCyan);
-      tRing.rotation.x = Math.PI * 0.28;
-      turbineGroup.add(tRing);
-      group.add(turbineGroup);
-
-      const counterRingGroup = new THREE.Group();
-      counterRingGroup.position.set(0, 1.12, 0);
-      const cRing = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.026, 8, 22), neonTeam);
-      cRing.rotation.x = -Math.PI * 0.32;
-      counterRingGroup.add(cRing);
-      group.add(counterRingGroup);
-
-      const orb = addMesh(new THREE.OctahedronGeometry(0.22, 1), neonCyan, 0, 1.18, 0, group, false);
-      group.userData.bobPart = orb;
-      group.userData.bobBaseY = 1.18;
-      group.userData.bobAmp = 0.07;
-      group.userData.spinPart = turbineGroup;
-      group.userData.counterSpinPart = counterRingGroup;
-      group.userData.emitSteam = true;
-      addVolumetricBeam(0.24, 0.1, 1.9, 2.1, pal.neonPrimary, 0.3);
+      buildFactionNuclearPowerPlant(FactionId.NovaAlliance, ctx);
       break;
     }
 
-    // 3. CRYSTAL REFINERY — 3 Radial Glass Mineral Silos + Cantilevered Plasma Extractor Wing
+    // 3. ADVANCED MINERAL REFINERY — Parametric Aerospace Processing Complex (3-Tier Expandable)
     case BuildingTypeId.CrystalRefinery: {
-      addFactionPlinth(1.92, 1.92, neonGreen);
-      addMesh(new THREE.BoxGeometry(1.5, 0.06, 0.78), apronDeck, 0, 0.24, 0.44);
-      // 3 Sleek cylindrical glass & titanium mineral storage silos arranged in a sweeping arc
-      for (const [sx, sz] of [[-0.54, -0.34], [0, -0.5], [0.54, -0.34]]) {
-        addMesh(new THREE.CylinderGeometry(0.23, 0.26, 0.82, 14), curtainGlass, sx, 0.64, sz);
-        addMesh(new THREE.CylinderGeometry(0.25, 0.25, 0.1, 14), brushedTitanium, sx, 1.06, sz);
-        addMesh(new THREE.TorusGeometry(0.26, 0.025, 6, 18), neonGreen, sx, 0.74, sz, group, false).rotation.x = Math.PI / 2;
-      }
-      // Swept curved white aerospace extractor canopy extending over harvester dock
-      const arc = createButtressTubeGeo(
-        new THREE.Vector3(-0.6, 0.96, -0.2),
-        new THREE.Vector3(0, 1.56, 0.14),
-        new THREE.Vector3(0.6, 0.96, -0.2),
-        0.075,
-        14,
-        8,
-      );
-      addMesh(arc, archConcrete, 0, 0, 0);
-      // Reciprocating crystalline laser-refining piston
-      const crusher = new THREE.Group();
-      crusher.position.set(0, 0.78, 0.34);
-      addMesh(new THREE.CylinderGeometry(0.18, 0.12, 0.32, 12), brushedTitanium, 0, 0, 0, crusher);
-      addMesh(new THREE.TorusGeometry(0.22, 0.03, 6, 18), neonGreen, 0, -0.1, 0, crusher, false).rotation.x = Math.PI / 2;
-      group.add(crusher);
-      group.userData.bobPart = crusher;
-      group.userData.bobBaseY = 0.78;
-      group.userData.bobAmp = 0.12;
-      group.userData.emitSteam = true;
+      buildAdvancedMineralRefinery(FactionId.NovaAlliance, ctx);
       break;
     }
 

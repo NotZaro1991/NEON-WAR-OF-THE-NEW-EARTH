@@ -249,6 +249,39 @@
   }
 }
 
+@keyframes nwSidebarSlideLeft {
+  from {
+    opacity: 0;
+    transform: translate3d(-20px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes nwSidebarSlideRight {
+  from {
+    opacity: 0;
+    transform: translate3d(20px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes nwTabContentFade {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
 @keyframes nwRedFlash {
   0%, 100% {
     box-shadow: inset 0 0 0 1px rgba(255, 66, 90, 0);
@@ -269,7 +302,19 @@
 }
 
 .nw-anim-slide {
-  animation: nwSlideFade 180ms ease-out both;
+  animation: nwSlideFade 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.nw-anim-sidebar-left {
+  animation: nwSidebarSlideLeft 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.nw-anim-sidebar-right {
+  animation: nwSidebarSlideRight 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.nw-anim-tab-fade {
+  animation: nwTabContentFade 170ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .nw-anim-error {
@@ -653,9 +698,678 @@
   animation: nwBldgSweep 3.8s ease-in-out infinite;
 }
 
+/* AAA Animated Neon Title System ("NEON WAR OF THE NEW EARTH") */
+@keyframes nwNeonGradientFlow {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@keyframes nwNeonPulseGlow {
+  0%,
+  100% {
+    filter:
+      drop-shadow(0 0 6px rgba(56, 189, 248, 0.72))
+      drop-shadow(0 0 18px rgba(34, 211, 238, 0.44))
+      drop-shadow(0 0 34px rgba(14, 165, 233, 0.24));
+  }
+  50% {
+    filter:
+      drop-shadow(0 0 10px rgba(125, 211, 252, 0.95))
+      drop-shadow(0 0 26px rgba(34, 211, 238, 0.7))
+      drop-shadow(0 0 46px rgba(56, 189, 248, 0.42));
+  }
+}
+
+@keyframes nwNeonTubeFlicker {
+  0%,
+  19%,
+  21%,
+  23%,
+  54%,
+  56%,
+  100% {
+    opacity: 1;
+  }
+  20%,
+  55% {
+    opacity: 0.86;
+  }
+  22% {
+    opacity: 0.95;
+  }
+}
+
+@keyframes nwNeonSweepBar {
+  0% {
+    transform: translateX(-115%);
+    opacity: 0;
+  }
+  18% {
+    opacity: 1;
+  }
+  82% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(320%);
+    opacity: 0;
+  }
+}
+
+.nw-neon-title-wrap {
+  position: relative;
+  display: inline-block;
+  animation: nwNeonPulseGlow 3.2s ease-in-out infinite;
+  will-change: filter;
+}
+
+.nw-neon-title-main {
+  display: inline-block;
+  background-image: linear-gradient(
+    105deg,
+    #ffffff 0%,
+    #e0f7ff 18%,
+    #38bdf8 38%,
+    #f0fdff 52%,
+    #22d3ee 68%,
+    var(--nw-neon-accent, #38bdf8) 84%,
+    #ffffff 100%
+  );
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation:
+    nwNeonGradientFlow 5.5s ease-in-out infinite,
+    nwNeonTubeFlicker 7.5s linear infinite;
+}
+
+.nw-neon-title-sub {
+  display: inline-block;
+  background-image: linear-gradient(
+    105deg,
+    #7dd3fc 0%,
+    #22d3ee 26%,
+    #ffffff 48%,
+    var(--nw-neon-accent, #38bdf8) 72%,
+    #38bdf8 100%
+  );
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: nwNeonGradientFlow 4.6s ease-in-out infinite reverse;
+}
+
+.nw-neon-rail {
+  position: relative;
+  height: 2px;
+  width: 100%;
+  margin-top: 4px;
+  overflow: hidden;
+  background: linear-gradient(
+    90deg,
+    rgba(34, 211, 238, 0.85) 0%,
+    var(--nw-neon-accent, #38bdf8) 45%,
+    rgba(56, 189, 248, 0.15) 100%
+  );
+  box-shadow:
+    0 0 8px rgba(34, 211, 238, 0.65),
+    0 0 18px rgba(56, 189, 248, 0.35);
+}
+
+.nw-neon-rail::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 34%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.96) 50%,
+    transparent 100%
+  );
+  animation: nwNeonSweepBar 2.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   NEON WAR: OF THE NEW EARTH — 4-Faction High-Tech Battle HUD Visual Themes
+   Sharp metallic chamfers, faction tech graphics, 60fps compositor-safe
+   ═══════════════════════════════════════════════════════════════════════════ */
+.nw-faction-nova {
+  --hud-accent: #22d3ee;
+  --hud-secondary: #38bdf8;
+  --hud-border: rgba(34, 211, 238, 0.66);
+  --hud-border-soft: rgba(56, 189, 248, 0.36);
+  --hud-glow: rgba(34, 211, 238, 0.28);
+  --hud-top-1: rgba(12, 29, 54, 0.95);
+  --hud-top-2: rgba(7, 17, 34, 0.94);
+  --hud-top-3: rgba(4, 10, 22, 0.97);
+  --hud-tile-1: rgba(16, 44, 78, 0.94);
+  --hud-tile-2: rgba(8, 22, 44, 0.97);
+  --hud-pattern:
+    linear-gradient(rgba(34, 211, 238, 0.065) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(34, 211, 238, 0.065) 1px, transparent 1px);
+  --hud-pattern-size: 20px 20px;
+}
+
+.nw-faction-iron {
+  --hud-accent: #f59e0b;
+  --hud-secondary: #ef4444;
+  --hud-border: rgba(239, 68, 68, 0.72);
+  --hud-border-soft: rgba(245, 158, 11, 0.42);
+  --hud-glow: rgba(239, 68, 68, 0.32);
+  --hud-top-1: rgba(40, 15, 16, 0.95);
+  --hud-top-2: rgba(24, 10, 11, 0.95);
+  --hud-top-3: rgba(14, 6, 7, 0.98);
+  --hud-tile-1: rgba(62, 22, 20, 0.94);
+  --hud-tile-2: rgba(28, 11, 11, 0.97);
+  --hud-pattern:
+    repeating-linear-gradient(
+      -45deg,
+      rgba(245, 158, 11, 0.075) 0px,
+      rgba(245, 158, 11, 0.075) 5px,
+      transparent 5px,
+      transparent 13px
+    );
+  --hud-pattern-size: auto;
+}
+
+.nw-faction-void {
+  --hud-accent: #e879f9;
+  --hud-secondary: #a855f7;
+  --hud-border: rgba(168, 85, 247, 0.74);
+  --hud-border-soft: rgba(232, 121, 249, 0.4);
+  --hud-glow: rgba(168, 85, 247, 0.34);
+  --hud-top-1: rgba(31, 13, 56, 0.95);
+  --hud-top-2: rgba(19, 8, 36, 0.95);
+  --hud-top-3: rgba(10, 4, 20, 0.98);
+  --hud-tile-1: rgba(46, 18, 78, 0.94);
+  --hud-tile-2: rgba(20, 8, 38, 0.97);
+  --hud-pattern:
+    repeating-linear-gradient(60deg, rgba(192, 132, 252, 0.07) 0px, rgba(192, 132, 252, 0.07) 1px, transparent 1px, transparent 14px),
+    repeating-linear-gradient(-60deg, rgba(232, 121, 249, 0.055) 0px, rgba(232, 121, 249, 0.055) 1px, transparent 1px, transparent 14px);
+  --hud-pattern-size: auto;
+}
+
+.nw-faction-titan {
+  --hud-accent: #facc15;
+  --hud-secondary: #22c55e;
+  --hud-border: rgba(250, 204, 21, 0.68);
+  --hud-border-soft: rgba(34, 197, 94, 0.42);
+  --hud-glow: rgba(250, 204, 21, 0.28);
+  --hud-top-1: rgba(16, 40, 26, 0.95);
+  --hud-top-2: rgba(10, 25, 16, 0.95);
+  --hud-top-3: rgba(6, 15, 10, 0.98);
+  --hud-tile-1: rgba(22, 54, 34, 0.94);
+  --hud-tile-2: rgba(10, 28, 18, 0.97);
+  --hud-pattern:
+    repeating-linear-gradient(90deg, rgba(250, 204, 21, 0.06) 0px, rgba(250, 204, 21, 0.06) 1px, transparent 1px, transparent 18px),
+    repeating-linear-gradient(0deg, rgba(34, 197, 94, 0.055) 0px, rgba(34, 197, 94, 0.055) 1px, transparent 1px, transparent 18px);
+  --hud-pattern-size: auto;
+}
+
+.nw-hud-top-bar {
+  background:
+    var(--hud-pattern, none),
+    linear-gradient(180deg, var(--hud-top-1, rgba(11, 24, 44, 0.94)) 0%, var(--hud-top-2, rgba(7, 16, 30, 0.92)) 64%, var(--hud-top-3, rgba(4, 10, 20, 0.95)) 100%);
+  background-size: var(--hud-pattern-size, auto), auto;
+  border: 1.5px solid var(--hud-border, rgba(56, 189, 248, 0.56));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.85),
+    0 6px 24px rgba(0, 0, 0, 0.65),
+    0 0 18px var(--hud-glow, rgba(14, 165, 233, 0.2));
+}
+
+.nw-hud-brand-crest {
+  clip-path: polygon(0% 0%, 100% 0%, calc(100% - 18px) 100%, 0% 100%);
+  background:
+    var(--hud-pattern, none),
+    linear-gradient(135deg, var(--hud-top-1, rgba(12, 29, 54, 0.96)) 0%, var(--hud-top-3, rgba(6, 14, 28, 0.96)) 100%);
+  border-bottom: 2px solid var(--hud-accent, #38bdf8);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    0 6px 20px rgba(0, 0, 0, 0.65),
+    0 0 18px var(--hud-glow, rgba(34, 211, 238, 0.24));
+}
+
+.nw-hud-resource-hull {
+  clip-path: polygon(16px 0%, calc(100% - 16px) 0%, 100% 100%, 0% 100%);
+  background:
+    var(--hud-pattern, none),
+    linear-gradient(180deg, var(--hud-top-1, rgba(14, 30, 52, 0.95)) 0%, var(--hud-top-2, rgba(8, 18, 34, 0.94)) 55%, var(--hud-top-3, rgba(5, 11, 22, 0.97)) 100%);
+  border-bottom: 2px solid var(--hud-accent, #38bdf8);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 8px 26px rgba(0, 0, 0, 0.72),
+    0 0 20px var(--hud-glow, rgba(34, 211, 238, 0.22));
+}
+
+.nw-hud-mission-panel {
+  clip-path: polygon(0% 0%, calc(100% - 14px) 0%, 100% 14px, 100% 100%, 0% 100%);
+  background:
+    var(--hud-pattern, none),
+    linear-gradient(90deg, var(--hud-top-2, rgba(6, 15, 30, 0.9)) 0%, var(--hud-top-1, rgba(9, 21, 40, 0.78)) 70%, rgba(5, 10, 18, 0.45) 100%);
+  border: 1px solid var(--hud-border-soft, rgba(56, 189, 248, 0.42));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 8px 24px rgba(0, 0, 0, 0.54);
+}
+
+.nw-hud-bevel-frame {
+  background:
+    var(--hud-pattern, none),
+    linear-gradient(180deg, var(--hud-top-1, rgba(16, 32, 54, 0.95)) 0%, var(--hud-top-2, rgba(9, 19, 34, 0.96)) 56%, var(--hud-top-3, rgba(5, 11, 22, 0.98)) 100%);
+  background-size: var(--hud-pattern-size, auto), auto;
+  border: 1.5px solid var(--hud-border, rgba(56, 189, 248, 0.64));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.88),
+    0 10px 30px rgba(0, 0, 0, 0.74),
+    0 0 20px var(--hud-glow, rgba(14, 165, 233, 0.24));
+}
+
+.nw-hud-hostile-frame {
+  background:
+    repeating-linear-gradient(
+      -45deg,
+      rgba(244, 63, 94, 0.08) 0px,
+      rgba(244, 63, 94, 0.08) 5px,
+      transparent 5px,
+      transparent 13px
+    ),
+    linear-gradient(180deg, rgba(56, 12, 22, 0.96) 0%, rgba(28, 7, 14, 0.97) 58%, rgba(16, 4, 8, 0.99) 100%);
+  border: 2px solid rgba(251, 113, 133, 0.88);
+  box-shadow:
+    inset 0 1px 0 rgba(254, 205, 211, 0.34),
+    inset 0 0 24px rgba(244, 63, 94, 0.24),
+    0 10px 32px rgba(0, 0, 0, 0.78),
+    0 0 26px rgba(244, 63, 94, 0.42);
+}
+
+.nw-hud-group-tab {
+  clip-path: polygon(6px 0%, calc(100% - 6px) 0%, 100% 100%, 0% 100%);
+  transition: background-color 140ms ease, color 140ms ease, transform 100ms ease;
+}
+
+.nw-hud-holo-card {
+  clip-path: polygon(16px 0%, 100% 0%, 100% 100%, 0% 100%, 0% 16px);
+  background:
+    radial-gradient(circle at 22% 55%, var(--hud-glow, rgba(14, 165, 233, 0.26)) 0%, transparent 58%),
+    var(--hud-pattern, none),
+    linear-gradient(135deg, var(--hud-top-1, rgba(11, 28, 52, 0.94)) 0%, var(--hud-top-3, rgba(6, 16, 32, 0.96)) 100%);
+  border: 1.5px solid var(--hud-border, rgba(56, 189, 248, 0.65));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    0 10px 26px rgba(0, 0, 0, 0.68),
+    0 0 22px var(--hud-glow, rgba(56, 189, 248, 0.22));
+}
+
+.nw-hud-cmd-tile {
+  background: linear-gradient(180deg, var(--hud-tile-1, rgba(17, 42, 74, 0.94)) 0%, var(--hud-tile-2, rgba(5, 14, 28, 0.98)) 100%);
+  border: 1.5px solid var(--hud-border-soft, rgba(56, 189, 248, 0.56));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    inset 0 0 14px var(--hud-glow, rgba(14, 165, 233, 0.16)),
+    0 4px 12px rgba(0, 0, 0, 0.65);
+  transition: transform 110ms ease, border-color 140ms ease, box-shadow 140ms ease, filter 140ms ease;
+}
+
+.nw-hud-cmd-tile:hover:not(:disabled) {
+  border-color: var(--hud-accent, rgba(125, 211, 252, 0.98));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.36),
+    inset 0 0 18px var(--hud-glow, rgba(34, 211, 238, 0.32)),
+    0 0 18px var(--hud-glow, rgba(34, 211, 238, 0.44));
+  transform: translateY(-1px);
+}
+
+.nw-hud-cmd-tile:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.nw-hud-cmd-tile-fire {
+  background: linear-gradient(180deg, rgba(96, 38, 12, 0.95) 0%, rgba(54, 18, 8, 0.96) 58%, rgba(28, 9, 5, 0.98) 100%);
+  border: 1.5px solid rgba(251, 146, 60, 0.85);
+  box-shadow:
+    inset 0 1px 0 rgba(254, 215, 170, 0.38),
+    inset 0 0 16px rgba(249, 115, 22, 0.32),
+    0 0 16px rgba(249, 115, 22, 0.38);
+}
+
+.nw-hud-cmd-tile-fire:hover:not(:disabled) {
+  border-color: rgba(253, 224, 71, 0.98);
+  box-shadow:
+    inset 0 0 22px rgba(251, 146, 60, 0.48),
+    0 0 22px rgba(249, 115, 22, 0.65);
+}
+
+.nw-hud-alert-row {
+  clip-path: polygon(8px 0%, 100% 0%, 100% 100%, 0% 100%, 0% 8px);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.62);
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   AAA FUTURISTIC MILITARY HEALTH & SHIELD BAR WIDGET STYLES
+   Supports 1080p / 1440p / 4K crisp scaling, metallic bevel, inner glow,
+   smooth animated depletion, damage hit flash, and <25% critical warning
+   ═══════════════════════════════════════════════════════════════════════════ */
+@keyframes nwHpCriticalPulse {
+  0%,
+  100% {
+    box-shadow:
+      inset 0 0 8px rgba(255, 24, 54, 0.5),
+      0 0 8px rgba(255, 24, 54, 0.55);
+    border-color: rgba(255, 48, 63, 0.85);
+  }
+  50% {
+    box-shadow:
+      inset 0 0 14px rgba(255, 86, 70, 0.85),
+      0 0 18px rgba(255, 32, 58, 0.92);
+    border-color: #ff9aa2;
+  }
+}
+
+@keyframes nwHpHazardScroll {
+  from {
+    background-position: 0 0;
+  }
+  to {
+    background-position: 28px 0;
+  }
+}
+
+@keyframes nwHpDamageKick {
+  0% {
+    filter: brightness(1.85);
+  }
+  100% {
+    filter: brightness(1);
+  }
+}
+
+.nw-hp-metallic-shell {
+  position: relative;
+  clip-path: polygon(5px 0%, calc(100% - 5px) 0%, 100% 5px, 100% calc(100% - 5px), calc(100% - 5px) 100%, 5px 100%, 0% calc(100% - 5px), 0% 5px);
+  background: linear-gradient(180deg, rgba(22, 34, 52, 0.96) 0%, rgba(7, 13, 24, 0.98) 58%, rgba(4, 8, 16, 0.99) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.85);
+}
+
+.nw-hp-critical-shell {
+  animation: nwHpCriticalPulse 0.72s ease-in-out infinite;
+}
+
+.nw-hp-critical-stripes {
+  background-image: repeating-linear-gradient(
+    -55deg,
+    rgba(255, 36, 62, 0.36) 0px,
+    rgba(255, 36, 62, 0.36) 6px,
+    transparent 6px,
+    transparent 14px
+  );
+  background-size: 28px 28px;
+  animation: nwHpHazardScroll 0.85s linear infinite;
+}
+
+.nw-hp-damage-flash {
+  animation: nwHpDamageKick 220ms ease-out;
+}
+
+.nw-hp-segments {
+  background-image: repeating-linear-gradient(
+    90deg,
+    transparent 0%,
+    transparent calc(12.5% - 1px),
+    rgba(3, 8, 16, 0.72) calc(12.5% - 1px),
+    rgba(3, 8, 16, 0.72) 12.5%
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   VIVID RED SELECTION BAR & RED ALERT–STYLE LEFT VERTICAL POWER COLUMN
+   ═══════════════════════════════════════════════════════════════════════════ */
+@keyframes nwRaPowerSurge {
+  0% {
+    transform: translateY(100%);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.45;
+  }
+  80% {
+    opacity: 0.35;
+  }
+  100% {
+    transform: translateY(-280%);
+    opacity: 0;
+  }
+}
+
+@keyframes nwRaPowerLowAlert {
+  0%,
+  100% {
+    border-color: #ff1e32;
+    box-shadow:
+      inset 0 0 18px rgba(255, 30, 50, 0.35),
+      0 0 18px rgba(255, 30, 50, 0.65);
+  }
+  50% {
+    border-color: #ff8a96;
+    box-shadow:
+      inset 0 0 26px rgba(255, 30, 50, 0.65),
+      0 0 28px rgba(255, 30, 50, 0.92);
+  }
+}
+
+.nw-ra-power-column {
+  background:
+    repeating-linear-gradient(
+      0deg,
+      rgba(255, 255, 255, 0.03) 0px,
+      rgba(255, 255, 255, 0.03) 1px,
+      transparent 1px,
+      transparent 4px
+    ),
+    linear-gradient(180deg, #1b2430 0%, #101722 50%, #090e16 100%);
+  border: 2px solid #64748b;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.85),
+    0 10px 26px rgba(0, 0, 0, 0.78);
+}
+
+.nw-ra-power-alert {
+  animation: nwRaPowerLowAlert 0.8s ease-in-out infinite;
+}
+
+.nw-ra-power-surge {
+  background: linear-gradient(
+    0deg,
+    transparent 0%,
+    rgba(134, 239, 172, 0.35) 50%,
+    transparent 100%
+  );
+  animation: nwRaPowerSurge 2.4s linear infinite;
+}
+
+/* Vivid Crimson-Red Selection Bar & Active Controls */
+.nw-red-select-bar {
+  background: linear-gradient(90deg, #990f1d 0%, #e11d2f 42%, #ff2e42 58%, #b91c1c 100%);
+  border: 1.5px solid #ff6b7a;
+  color: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 220, 224, 0.45),
+    0 0 16px rgba(255, 30, 50, 0.62);
+}
+
+.nw-red-tab-active {
+  background: linear-gradient(180deg, #ff2e42 0%, #dc1428 58%, #9e0c1b 100%) !important;
+  border-color: #ff808d !important;
+  color: #ffffff !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 228, 230, 0.48),
+    0 0 16px rgba(255, 30, 50, 0.72) !important;
+}
+
+.nw-red-card-active {
+  border-color: #ff2e42 !important;
+  background: linear-gradient(180deg, rgba(165, 16, 32, 0.48) 0%, rgba(72, 8, 16, 0.88) 100%) !important;
+  box-shadow:
+    inset 0 0 14px rgba(255, 46, 66, 0.38),
+    0 0 16px rgba(255, 30, 50, 0.62) !important;
+}
+
+/* Crisp scaling adjustments for 1440p & 4K monitors */
+@media (min-width: 2200px) {
+  .nw-hp-scale-responsive {
+    font-size: 1.08em;
+  }
+}
+
+@media (min-width: 3400px) {
+  .nw-hp-scale-responsive {
+    font-size: 1.18em;
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   MAIN MENU COMMAND CENTER: HOLOGRAPHIC DEPTH, 4 FACTION FRAMES & VISUALIZER
+   All animations are compositor-only (transform / opacity) for 60fps WebGL
+   ═══════════════════════════════════════════════════════════════════════════ */
+@keyframes nwRadarSweepSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes nwDeployEdgePulse {
+  0%,
+  100% {
+    box-shadow:
+      0 0 18px rgba(52, 211, 153, 0.28),
+      inset 0 1px 0 rgba(167, 243, 208, 0.35);
+  }
+  50% {
+    box-shadow:
+      0 0 32px rgba(52, 211, 153, 0.56),
+      inset 0 1px 0 rgba(209, 250, 229, 0.6);
+  }
+}
+
+@keyframes nwEqBarDance {
+  0%,
+  100% {
+    transform: scaleY(0.24);
+  }
+  45% {
+    transform: scaleY(1);
+  }
+  75% {
+    transform: scaleY(0.52);
+  }
+}
+
+@keyframes nwMoteFloat {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+    opacity: 0.22;
+  }
+  50% {
+    transform: translate3d(10px, -18px, 0);
+    opacity: 0.65;
+  }
+}
+
+.nw-radar-sweep {
+  animation: nwRadarSweepSpin 22s linear infinite;
+  transform-origin: center;
+  will-change: transform;
+}
+
+.nw-deploy-pulse {
+  animation: nwDeployEdgePulse 2.6s ease-in-out infinite;
+}
+
+.nw-eq-bar {
+  transform-origin: bottom;
+  animation: nwEqBarDance var(--eq-dur, 0.85s) ease-in-out infinite;
+  will-change: transform;
+}
+
+.nw-mote-drift {
+  animation: nwMoteFloat var(--mote-dur, 9s) ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+/* 4 Distinct Faction Card Geometric Silhouettes */
+.nw-card-neo {
+  clip-path: polygon(
+    14px 0%,
+    100% 0%,
+    100% calc(100% - 14px),
+    calc(100% - 14px) 100%,
+    0% 100%,
+    0% 14px
+  );
+}
+
+.nw-card-iron {
+  clip-path: polygon(
+    18px 0%,
+    calc(100% - 18px) 0%,
+    100% 18px,
+    100% calc(100% - 18px),
+    calc(100% - 18px) 100%,
+    18px 100%,
+    0% calc(100% - 18px),
+    0% 18px
+  );
+}
+
+.nw-card-void {
+  clip-path: polygon(
+    0% 18px,
+    16px 0%,
+    calc(100% - 6px) 0%,
+    100% 10px,
+    100% calc(100% - 18px),
+    calc(100% - 16px) 100%,
+    6px 100%,
+    0% calc(100% - 10px)
+  );
+}
+
+.nw-card-titan {
+  clip-path: polygon(
+    12px 0%,
+    calc(100% - 12px) 0%,
+    100% 12px,
+    100% calc(100% - 12px),
+    calc(100% - 12px) 100%,
+    12px 100%,
+    0% calc(100% - 12px),
+    0% 12px
+  );
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }
 }
+

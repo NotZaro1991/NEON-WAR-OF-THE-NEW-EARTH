@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import {
   Camera,
+  FolderOpen,
   RotateCcw,
+  Save,
   Sliders,
   Sparkles,
   Volume2,
@@ -18,15 +20,20 @@ interface SettingsModalProps {
   settings: GameSettings;
   onChange: (next: GameSettings) => void;
   onClose: () => void;
+  inMatch?: boolean;
+  hasSavedMatch?: boolean;
+  onSaveMatch?: () => boolean;
+  onLoadMatch?: () => boolean;
 }
 
 type SettingsTab = 'graphics' | 'controls' | 'audio';
 
 const PRESET_LIST: Array<{ id: GraphicsQualityPreset; labelTh: string; descTh: string }> = [
-  { id: 'low', labelTh: 'ต่ำ (ลื่นไหล)', descTh: 'ปิด Post Process และเศษซากเพื่อเฟรมเรตสูงสุด' },
-  { id: 'medium', labelTh: 'กลาง', descTh: 'เปิด Bloom + Decal + Chaos Physics มาตรฐาน' },
-  { id: 'high', labelTh: 'สูง', descTh: 'เปิด Niagara Fluids ควันและเอฟเฟกต์ครบระบบ' },
-  { id: 'cinematic', labelTh: 'ภาพยนตร์ (Ultra)', descTh: 'แสงนีออน Bloom และ VFX จัดเต็มระดับภาพยนตร์' },
+  { id: 'low', labelTh: 'ต่ำ (Low)', descTh: 'ปิดเงา Bloom และเศษซากเพื่อเฟรมเรตสูงสุด' },
+  { id: 'medium', labelTh: 'กลาง (Med)', descTh: 'เงา 1K + Decal + รอยล้อรถถังและพืชตามลม' },
+  { id: 'high', labelTh: 'สูง (High)', descTh: 'เงา 2K + พื้นเปียกฝน + Niagara Fluids ครบระบบ' },
+  { id: 'ultra', labelTh: 'อัลตรา (Ultra)', descTh: 'เงา 2K คมชัด + แสงสะท้อน PBR และหมอกแสงเต็มรูปแบบ' },
+  { id: 'cinematic', labelTh: 'ภาพยนตร์ (4K)', descTh: 'เงา 4K + แสงบรรยากาศ Volumetric และ VFX ระดับภาพยนตร์' },
 ];
 
 const SPEED_OPTIONS = [0.5, 1, 1.5, 2];
@@ -35,8 +42,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   settings,
   onChange,
   onClose,
+  inMatch = false,
+  hasSavedMatch = false,
+  onSaveMatch,
+  onLoadMatch,
 }) => {
   const [tab, setTab] = useState<SettingsTab>('graphics');
+  const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
 
   const patch = (partial: Partial<GameSettings>) => {
     onChange({ ...settings, ...partial });
@@ -44,6 +56,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const applyPreset = (preset: GraphicsQualityPreset) => {
     onChange({ ...settings, ...QUALITY_PRESET_PATCHES[preset] });
+  };
+
+  const handleSaveClick = () => {
+    if (!onSaveMatch) return;
+    const ok = onSaveMatch();
+    setSaveFeedback(ok ? 'บันทึกสถานะการรบเรียบร้อยแล้ว' : 'ไม่สามารถบันทึกเกมได้');
+  };
+
+  const handleLoadClick = () => {
+    if (!onLoadMatch) return;
+    const ok = onLoadMatch();
+    if (ok) {
+      setSaveFeedback('โหลดสถานะการรบสำเร็จ');
+      onClose();
+    } else {
+      setSaveFeedback('ไม่พบไฟล์บันทึกเกมที่พร้อมใช้งาน');
+    }
   };
 
   return (
@@ -105,13 +134,52 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </button>
         </div>
 
+        {/* Match Save / Load Bar */}
+        {(inMatch || hasSavedMatch) && (onSaveMatch || onLoadMatch) && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-950/90 px-3.5 py-2 sm:px-6">
+            <div className="text-xs font-semibold text-slate-300">
+              ระบบบันทึกการรบ (Match Save / Load)
+              {saveFeedback && (
+                <span className="ml-2 text-emerald-300">· {saveFeedback}</span>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              {inMatch && onSaveMatch && (
+                <button
+                  type="button"
+                  onClick={handleSaveClick}
+                  className="flex cursor-pointer items-center gap-1.5 rounded border border-emerald-400/60 bg-emerald-500/20 px-3 py-1.5 text-xs font-bold text-emerald-100 transition-colors hover:bg-emerald-500/35"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  บันทึกเกม
+                </button>
+              )}
+              {onLoadMatch && (
+                <button
+                  type="button"
+                  onClick={handleLoadClick}
+                  disabled={!hasSavedMatch}
+                  className={`flex items-center gap-1.5 rounded border px-3 py-1.5 text-xs font-bold transition-colors ${
+                    hasSavedMatch
+                      ? 'cursor-pointer border-cyan-400/60 bg-cyan-500/20 text-cyan-100 hover:bg-cyan-500/35'
+                      : 'cursor-not-allowed border-slate-800 bg-slate-900/60 text-slate-500'
+                  }`}
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  โหลดเกมที่บันทึกไว้
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Body */}
         <div className="flex-1 space-y-4 overflow-y-auto p-3.5 text-sm sm:space-y-5 sm:p-6">
           {tab === 'graphics' && (
             <>
               <div>
-                <div className="mb-2.5 font-bold text-cyan-300">ระดับคุณภาพภาพยนตร์ (Quality Preset)</div>
-                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                <div className="mb-2.5 font-bold text-cyan-300">ระดับคุณภาพกราฟิก (PC Quality Presets)</div>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
                   {PRESET_LIST.map((p) => {
                     const active = settings.qualityPreset === p.id;
                     return (
@@ -206,6 +274,80 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     className="mt-2 w-full accent-amber-400"
                   />
                 </div>
+
+                <div>
+                  <div className="flex justify-between">
+                    <span className="font-semibold text-slate-100">ความสว่างแกนพลังงานยูนิต (Unit Emissive)</span>
+                    <span className="font-mono font-bold text-cyan-300 tabular-nums">
+                      {Math.round((settings.unitEmissiveScale ?? 0.85) * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.15}
+                    max={1.8}
+                    step={0.05}
+                    value={settings.unitEmissiveScale ?? 0.85}
+                    onChange={(e) => patch({ unitEmissiveScale: Number(e.target.value) })}
+                    className="mt-2 w-full accent-cyan-400"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex justify-between">
+                    <span className="font-semibold text-slate-100">แสงตัดขอบยูนิต (Rim Lighting)</span>
+                    <span className="font-mono font-bold text-amber-300 tabular-nums">
+                      {Math.round((settings.rimLightIntensity ?? 0.48) * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1.0}
+                    step={0.05}
+                    value={settings.rimLightIntensity ?? 0.48}
+                    onChange={(e) => patch({ rimLightIntensity: Number(e.target.value) })}
+                    className="mt-2 w-full accent-amber-400"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex justify-between">
+                    <span className="font-semibold text-slate-100">ความฟุ้งเอฟเฟกต์อาวุธ (VFX Glow)</span>
+                    <span className="font-mono font-bold text-emerald-300 tabular-nums">
+                      {Math.round((settings.vfxGlowScale ?? 0.65) * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.25}
+                    max={1.25}
+                    step={0.05}
+                    value={settings.vfxGlowScale ?? 0.65}
+                    onChange={(e) => patch({ vfxGlowScale: Number(e.target.value) })}
+                    className="mt-2 w-full accent-emerald-400"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex justify-between">
+                    <span className="font-semibold text-slate-100">
+                      ความหนาแน่นหมอกสงคราม (Fog Density)
+                    </span>
+                    <span className="font-mono font-bold text-sky-300 tabular-nums">
+                      {Math.round((settings.atmosphericFogDensity ?? 1.0) * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.4}
+                    max={1.6}
+                    step={0.05}
+                    value={settings.atmosphericFogDensity ?? 1.0}
+                    onChange={(e) => patch({ atmosphericFogDensity: Number(e.target.value) })}
+                    className="mt-2 w-full accent-sky-400"
+                  />
+                </div>
               </div>
 
               {/* Individual VFX Pipeline Toggles */}
@@ -231,6 +373,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       key: 'niagaraFluidsEnabled',
                       title: 'Niagara Fluids ควันและเปลวเพลิง',
                       desc: 'กลุ่มควันลอยตัวและลูกไฟจากยูนิตที่เสียหายหนักหรือระเบิด',
+                    },
+                    {
+                      key: 'shadowsEnabled',
+                      title: 'เงาสมจริง Virtual Shadow Maps',
+                      desc: 'แสดงเงาจากดวงอาทิตย์และอาคารบนพื้นสมรภูมิแบบไดนามิก',
+                    },
+                    {
+                      key: 'wetSurfacesEnabled',
+                      title: 'พื้นเปียกและแอ่งน้ำฝน PBR',
+                      desc: 'สร้างแอ่งน้ำสะท้อนแสงและระลอกคลื่นฝนบนพื้นเมื่อเกิดพายุ',
+                    },
+                    {
+                      key: 'windFoliageEnabled',
+                      title: 'ป่าไม้และพืชพลิ้วตามแรงลม',
+                      desc: 'ต้นไม้ ทุ่งหญ้า และพืชต่างดาวสั่นไหวตามทิศทางลมพายุจริง',
+                    },
+                    {
+                      key: 'vehicleTracksEnabled',
+                      title: 'รอยตีนตะขาบและล้อรถถัง',
+                      desc: 'ประทับรอยล้อยานเกราะบนโคลน ทราย และหิมะขณะเคลื่อนพล',
+                    },
+                    {
+                      key: 'volumetricAtmosphereEnabled',
+                      title: 'หมอกแสงบรรยากาศ Volumetric',
+                      desc: 'ลำแสงและชั้นบรรยากาศตามช่วงเวลากลางวัน-กลางคืนและสภาพอากาศ',
                     },
                   ] as const
                 ).map((item) => {
@@ -334,13 +501,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   }`}
                 >
                   <div>
-                    <div className="font-semibold text-white">แสดงแถบพลังชีวิตทุกยูนิตเสมอ</div>
+                    <div className="font-semibold text-white">แสดงแถบพลังชีวิต AAA ทุกยูนิตเสมอ</div>
                     <div className="mt-1 text-xs leading-snug text-slate-300">
-                      มองเห็น HP และโล่พลังงานของกองทัพได้ชัดเจนตลอดเวลา
+                      {settings.alwaysShowHpBars
+                        ? 'แสดงแถบพลังชีวิตและโล่พลังงานของทุกยูนิตและอาคารตลอดเวลา'
+                        : 'โหมดสะอาด (ค่าเริ่มต้น): แสดงเฉพาะเมื่อเลือกยูนิต ชี้เมาส์ หรือระหว่างการปะทะเพื่อลดความรกของหน้าจอ'}
                     </div>
                   </div>
                   <span className="rounded bg-slate-800 px-2.5 py-1 font-mono text-xs font-bold text-cyan-200">
-                    {settings.alwaysShowHpBars ? 'เปิด' : 'ปิด'}
+                    {settings.alwaysShowHpBars ? 'เปิด (เสมอ)' : 'อัจฉริยะ'}
                   </span>
                 </button>
 
@@ -368,7 +537,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           {tab === 'audio' && (
             <div className="space-y-4">
-              {/* Separate Volume Mixers: Master / SFX / Music / Voice */}
+              {/* Separate Volume Mixers: Master / SFX / Music / Environment Ambience */}
               <div className="grid gap-4 rounded border border-slate-800 bg-slate-950/75 p-4 sm:grid-cols-2">
                 <div>
                   <div className="flex items-center justify-between">
@@ -431,9 +600,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 <div>
                   <div className="flex items-center justify-between">
-                    <span className="font-bold text-white">เสียงพากย์ยูนิตไทย (Voice)</span>
+                    <span className="font-bold text-white">เสียงพากย์ยูนิต (Voice)</span>
                     <span className="font-mono font-bold text-emerald-300">
-                      {settings.voiceMuted ? 'ปิดเสียงพากย์' : `${Math.round(settings.voiceVolume * 100)}%`}
+                      {settings.voiceMuted ? 'ปิดเสียง' : `${Math.round(settings.voiceVolume * 100)}%`}
                     </span>
                   </div>
                   <input
@@ -451,9 +620,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     className="mt-2.5 w-full accent-emerald-400"
                   />
                 </div>
+
+                <div className="sm:col-span-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-white">เสียงบรรยากาศและสภาพอากาศ (Environment Ambience)</span>
+                    <span className="font-mono font-bold text-teal-300">
+                      {Math.round(settings.ambientAudioVolume * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={settings.ambientAudioVolume}
+                    onChange={(e) => patch({ ambientAudioVolume: Number(e.target.value) })}
+                    className="mt-2.5 w-full accent-teal-400"
+                  />
+                </div>
               </div>
 
-              {/* Quick Audio & Voice Toggles */}
+              {/* Quick Audio Toggles: Master / Voice / Subtitles */}
               <div className="grid gap-3 sm:grid-cols-3">
                 <button
                   type="button"
@@ -464,10 +651,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       : 'border-emerald-400/55 bg-emerald-950/25'
                   }`}
                 >
-                  <div>
-                    <div className="font-bold text-white">เสียงทั้งหมดในเกม</div>
-                    <div className="mt-0.5 text-xs text-slate-300">เปิดหรือปิดเสียงทั้งระบบ</div>
-                  </div>
+                  <div className="font-bold text-white">เสียงทั้งหมดในเกม</div>
                   <span className="shrink-0 rounded bg-slate-800 px-2.5 py-1 font-mono text-xs font-bold text-white">
                     {settings.muted ? 'ปิด' : 'เปิด'}
                   </span>
@@ -482,10 +666,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       : 'border-emerald-400/55 bg-emerald-950/25'
                   }`}
                 >
-                  <div>
-                    <div className="font-bold text-white">เสียงพากย์ยูนิต</div>
-                    <div className="mt-0.5 text-xs text-slate-300">พากย์ไทย 4 ฝ่าย 15 เหตุการณ์</div>
-                  </div>
+                  <div className="font-bold text-white">เสียงพากย์ยูนิต</div>
                   <span className="shrink-0 rounded bg-slate-800 px-2.5 py-1 font-mono text-xs font-bold text-white">
                     {settings.voiceMuted ? 'ปิด' : 'เปิด'}
                   </span>
@@ -500,14 +681,100 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       : 'border-slate-800 bg-slate-950/60'
                   }`}
                 >
-                  <div>
-                    <div className="font-bold text-white">คำบรรยายไทย</div>
-                    <div className="mt-0.5 text-xs text-slate-300">แสดงข้อความพากย์ยูนิตบนจอ</div>
-                  </div>
-                  <span className="shrink-0 rounded bg-slate-800 px-2.5 py-1 font-mono text-xs font-bold text-cyan-200">
+                  <div className="font-bold text-white">กรอบซับไตเติลสื่อสาร</div>
+                  <span className="shrink-0 rounded bg-slate-800 px-2.5 py-1 font-mono text-xs font-bold text-white">
                     {settings.showSubtitles ? 'เปิด' : 'ปิด'}
                   </span>
                 </button>
+              </div>
+
+              {/* Cinematic Subtitle Appearance Controls */}
+              <div className="grid gap-3 rounded border border-slate-800 bg-slate-950/75 p-4 sm:grid-cols-2">
+                <div>
+                  <div className="mb-2 text-xs font-bold text-cyan-300">ขนาดตัวอักษรซับไตเติล</div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { id: 'sm', label: 'เล็ก' },
+                        { id: 'md', label: 'กลาง' },
+                        { id: 'lg', label: 'ใหญ่' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => patch({ subtitleFontSize: opt.id })}
+                        className={`cursor-pointer rounded border py-1.5 text-xs font-bold ${
+                          (settings.subtitleFontSize ?? 'md') === opt.id
+                            ? 'border-cyan-400 bg-cyan-500/25 text-white'
+                            : 'border-slate-700 bg-slate-900 text-slate-300'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="mb-2 text-xs font-bold text-cyan-300">ภาษาและระยะห่างบรรทัด</div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => patch({ subtitleLanguage: 'th' })}
+                      className={`cursor-pointer rounded border py-1.5 text-xs font-bold ${
+                        (settings.subtitleLanguage ?? 'th') === 'th'
+                          ? 'border-cyan-400 bg-cyan-500/25 text-white'
+                          : 'border-slate-700 bg-slate-900 text-slate-300'
+                      }`}
+                    >
+                      ไทย
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => patch({ subtitleLanguage: 'en' })}
+                      className={`cursor-pointer rounded border py-1.5 text-xs font-bold ${
+                        settings.subtitleLanguage === 'en'
+                          ? 'border-cyan-400 bg-cyan-500/25 text-white'
+                          : 'border-slate-700 bg-slate-900 text-slate-300'
+                      }`}
+                    >
+                      EN
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        patch({
+                          subtitleLineSpacing:
+                            (settings.subtitleLineSpacing ?? 'normal') === 'normal'
+                              ? 'relaxed'
+                              : 'normal',
+                        })
+                      }
+                      className="cursor-pointer rounded border border-slate-700 bg-slate-900 py-1.5 text-xs font-bold text-slate-200 hover:border-cyan-400"
+                    >
+                      {(settings.subtitleLineSpacing ?? 'normal') === 'relaxed' ? 'ห่าง' : 'ปกติ'}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="sm:col-span-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold text-slate-200">ความทึบพื้นหลังกรอบซับไตเติล</span>
+                    <span className="font-mono font-bold text-cyan-300">
+                      {Math.round((settings.subtitleBgOpacity ?? 0.84) * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.45}
+                    max={0.95}
+                    step={0.05}
+                    value={settings.subtitleBgOpacity ?? 0.84}
+                    onChange={(e) => patch({ subtitleBgOpacity: Number(e.target.value) })}
+                    className="mt-1.5 w-full accent-cyan-400"
+                  />
+                </div>
               </div>
 
               <div className="rounded border border-slate-800 bg-slate-950/75 p-4">

@@ -11,7 +11,7 @@ import { BUILDING_TEMPLATES, BuildingTypeId } from '../data/buildingTemplates';
 import { FACTIONS } from '../data/factions';
 import { DEFAULT_GAME_SETTINGS, GameSettings } from '../data/gameSettings';
 import { FACTION_NUCLEAR_WEAPONS, TACTICAL_ABILITY_MAP } from '../data/tacticalSystems';
-import { UNIT_TEMPLATES, WeaponType } from '../data/unitTemplates';
+import { UNIT_TEMPLATES, UnitCategory, WeaponType } from '../data/unitTemplates';
 import { VETERANCY_TIERS } from '../data/veterancy';
 import { WEATHER_CONFIGS, WeatherType } from '../data/weather';
 import {
@@ -19,6 +19,7 @@ import {
   isRepairableVehicleClass,
   MAX_WALL_DRAG_SEGMENTS,
 } from '../simulation/GameSimulation';
+import { POWER_REACTOR_UPGRADE_TIERS } from '../simulation/PowerGridSubsystem';
 import {
   BuildingState,
   CameraViewport,
@@ -32,7 +33,13 @@ import {
   UnitState,
   VeterancyRank,
 } from '../simulation/types';
-import { CinematicVfxSystem, getProgressiveFireSpec, mpcUniforms } from './CinematicVfxSystem';
+import {
+  CinematicVfxSystem,
+  computeWindVector,
+  getProgressiveFireSpec,
+  mpcUniforms,
+  WreckageKind,
+} from './CinematicVfxSystem';
 import {
   createBuildingModel,
   createFuturisticConstructionRig,
@@ -41,6 +48,30 @@ import {
   NeonBeamTextureSet,
 } from './ProceduralModels';
 import { createTerrainPbrTextures, TerrainPbrTextureSet } from './TerrainTextures';
+import {
+  animateUltraUnitRig,
+  FACTION_ULTRA_STYLES,
+  UltraRigRuntime,
+} from './UltraUnitRigSystem';
+import {
+  AaaHealthBarSystem,
+  computeResolutionScaleFactor,
+  createHealthBarAnimState,
+  getBuildingHealthBarSizing,
+  getUnitHealthBarSizing,
+  HealthBarAffiliation,
+  HealthBarAnimState,
+  stepHealthBarAnimState,
+} from './AaaHealthBarSystem';
+import {
+  createAnimatedWaterMaterial,
+  enhanceFoliageMaterialWithWind,
+  enhanceTerrainMaterialWithWorldShader,
+  resolveWorldScalabilityProfile,
+  VehicleTrackSystem,
+  VolumetricAtmosphereRig,
+  worldEnvUniforms,
+} from './WorldEnvironmentSystem';
 
 interface ActiveFxItem {
   mesh: THREE.Object3D;
@@ -54,10 +85,10 @@ interface BuildingVisual {
   root: THREE.Group;
   model: THREE.Group;
   selectRing: THREE.Mesh;
-  hpBarBg: THREE.Mesh;
-  hpBarFill: THREE.Mesh;
+  hpAnim: HealthBarAnimState;
   repairBadge: THREE.Mesh;
   powerBadge?: THREE.Mesh;
+  lastPowerMw?: number;
   constructionRig?: THREE.Group;
   burnRig?: THREE.Group;
   typeId: BuildingTypeId;
@@ -70,9 +101,7 @@ interface UnitVisual {
   selectRing: THREE.Mesh;
   selectBrackets: THREE.Group;
   coverRing: THREE.Mesh;
-  hpBarBg: THREE.Mesh;
-  hpBarFill: THREE.Mesh;
-  shieldBarFill: THREE.Mesh;
+  hpAnim: HealthBarAnimState;
   rankBadge: THREE.Mesh;
   repairBadge: THREE.Mesh;
   burnRig?: THREE.Group;
@@ -87,6 +116,8 @@ interface UnitVisual {
   prevZ: number;
   damageSmokeAccum: number;
   dustAccum: number;
+  engineTrailAccum: number;
+  trackAccum: number;
 }
 
 export interface Battlefield3DOptions {
@@ -97,6 +128,8 @@ export interface Battlefield3DOptions {
   onViewportChange?: (viewport: CameraViewport) => void;
   onPlacementFinished?: () => void;
   onSuperweaponFired?: () => void;
+  onSuperweaponTargetPicked?: (tile: TileCoord) => void;
+  onRadarModeChanged?: (active: boolean) => void;
   onAbilityTargetChanged?: (abilityId: string | null) => void;
   onAttackMoveChanged?: (active: boolean) => void;
   onRepairModeChanged?: (active: boolean) => void;
@@ -411,6 +444,8 @@ export class NeonBattlefield3D {
   private readonly onViewportChange?: (viewport: CameraViewport) => void;
   private readonly onPlacementFinished?: () => void;
   private readonly onSuperweaponFired?: () => void;
+  private readonly onSuperweaponTargetPicked?: (tile: TileCoord) => void;
+  private readonly onRadarModeChanged?: (active: boolean) => void;
   private readonly onAbilityTargetChanged?: (abilityId: string | null) => void;
   private readonly onAttackMoveChanged?: (active: boolean) => void;
   private readonly onRepairModeChanged?: (active: boolean) => void;
@@ -458,13 +493,20 @@ export class NeonBattlefield3D {
   private groundPlane!: THREE.Mesh;
   private tileColorTexture: THREE.DataTexture | null = null;
   private fogTexture: THREE.DataTexture | null = null;
+  private fogShaderMat: THREE.ShaderMaterial | null = null;
   private fogBuffer: Uint8Array | null = null;
   private lastFogVersion = -1;
-  private riverWaterMat: THREE.MeshStandardMaterial | null = null;
+  private riverWaterMat: THREE.MeshPhysicalMaterial | null = null;
   private lavaShaderMat: THREE.ShaderMaterial | null = null;
   private lavaLights: THREE.PointLight[] = [];
   private lavaTilePositions: Array<{ col: number; row: number }> = [];
   private lavaEmitAccum = 0;
+  private worldWetness = 0;
+  private vehicleTracks!: VehicleTrackSystem;
+  private atmosphereRig!: VolumetricAtmosphereRig;
+  private healthBarSystem!: AaaHealthBarSystem;
+  private hoveredUnitId: string | null = null;
+  private hoveredBuildingId: string | null = null;
   private alienRuneMat: THREE.MeshStandardMaterial | null = null;
   private commBeaconMat: THREE.MeshStandardMaterial | null = null;
   private monolithCrystalMat: THREE.MeshStandardMaterial | null = null;
@@ -518,6 +560,7 @@ export class NeonBattlefield3D {
   private wallDragLabelEl!: HTMLDivElement;
   private placementRangeRing!: THREE.Mesh;
   private superweaponMode = false;
+  private radarTargetMode = false;
   private abilityTargetId: string | null = null;
   private superweaponReticle!: THREE.Mesh;
   private attackMoveMode = false;
@@ -582,9 +625,12 @@ export class NeonBattlefield3D {
   private lastTimeMs = 0;
   private disposed = false;
   private contextLost = false;
+  private renderPaused = false;
   private unsubSim: (() => void) | null = null;
   private resizeObserver: ResizeObserver | null = null;
   private viewportEmitAccum = 0;
+  private dayNightUpdateAccum = 1;
+  private ambienceUpdateAccum = 1;
   private lastEmittedCamKey = '';
 
   constructor(options: Battlefield3DOptions) {
@@ -595,6 +641,8 @@ export class NeonBattlefield3D {
     this.onViewportChange = options.onViewportChange;
     this.onPlacementFinished = options.onPlacementFinished;
     this.onSuperweaponFired = options.onSuperweaponFired;
+    this.onSuperweaponTargetPicked = options.onSuperweaponTargetPicked;
+    this.onRadarModeChanged = options.onRadarModeChanged;
     this.onAbilityTargetChanged = options.onAbilityTargetChanged;
     this.onAttackMoveChanged = options.onAttackMoveChanged;
     this.onRepairModeChanged = options.onRepairModeChanged;
@@ -646,12 +694,13 @@ export class NeonBattlefield3D {
       typeof window !== 'undefined' &&
       (window.innerWidth < 1024 ||
         (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches));
-    const maxDpr = this.isSoftwareGl ? 1 : isCompactTouch ? 1.5 : 2;
+    const scalInit = resolveWorldScalabilityProfile(this.settings, this.isSoftwareGl);
+    const maxDpr = this.isSoftwareGl ? 1 : Math.min(scalInit.maxDpr, isCompactTouch ? 1.35 : 1.5);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
     this.renderer.setSize(width, height);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl && this.settings.shadowsEnabled;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
@@ -664,11 +713,11 @@ export class NeonBattlefield3D {
     this.scene.background = new THREE.Color(0x0b0f14);
     this.scene.fog = new THREE.FogExp2(0x0b0f14, 0.0052);
 
-    // Metallic PBR Image-Based Lighting (RoomEnvironment)
+    // Metallic PBR Image-Based Lighting (RoomEnvironment) tuned for chrome, ceramic clearcoat & titanium reflections
     this.pmremGenerator = new THREE.PMREMGenerator(this.renderer);
     this.envRT = this.pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
     this.scene.environment = this.envRT.texture;
-    this.scene.environmentIntensity = 0.56;
+    this.scene.environmentIntensity = 0.88;
 
     // Classic Isometric OrthographicCamera
     const aspect = width / height;
@@ -692,8 +741,9 @@ export class NeonBattlefield3D {
     this.sunLight = new THREE.DirectionalLight(0xffdfb0, 1.55);
     this.sunLight.position.set(42, 62, 28);
     if (!this.isSoftwareGl) {
-      this.sunLight.castShadow = true;
-      this.sunLight.shadow.mapSize.set(2048, 2048);
+      const initShadowSize = Math.min(this.settings.shadowMapSize, scalInit.shadowMapSize);
+      this.sunLight.castShadow = this.settings.shadowsEnabled;
+      this.sunLight.shadow.mapSize.set(initShadowSize, initShadowSize);
       this.sunLight.shadow.camera.near = 4;
       this.sunLight.shadow.camera.far = 165;
       this.sunLight.shadow.camera.left = -34;
@@ -706,11 +756,12 @@ export class NeonBattlefield3D {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    this.rimLight = new THREE.DirectionalLight(0xd97736, 0.48);
-    this.rimLight.position.set(-40, 26, -32);
+    this.rimLight = new THREE.DirectionalLight(0xe2d2be, this.settings.rimLightIntensity ?? 0.48);
+    this.rimLight.position.set(-40, 28, -32);
     this.scene.add(this.rimLight);
 
-    this.focusNeonLight = new THREE.PointLight(0x34ff6e, 0.64, 32, 1.6);
+    // Subtle localized accent fill (reduced 65% to avoid green wash over military armor)
+    this.focusNeonLight = new THREE.PointLight(0x34d399, 0.22, 24, 1.8);
     this.focusNeonLight.position.set(16, 9, 16);
     this.scene.add(this.focusNeonLight);
 
@@ -738,18 +789,26 @@ export class NeonBattlefield3D {
     this.vfx = new CinematicVfxSystem(this.settings);
     this.scene.add(this.vfx.root);
 
-    // Post Process Cinematic Stack (UnrealBloomPass + OutputPass; skipped on software WebGL for smooth framerate)
+    // Living Environment Systems (Persistent Vehicle Tire/Tread Tracks + Volumetric Atmospheric Scattering)
+    this.vehicleTracks = new VehicleTrackSystem(480);
+    this.scene.add(this.vehicleTracks.mesh);
+    this.atmosphereRig = new VolumetricAtmosphereRig();
+    this.scene.add(this.atmosphereRig.group);
+    this.healthBarSystem = new AaaHealthBarSystem(1024);
+    this.scene.add(this.healthBarSystem.mesh);
+
+    // Post Process Cinematic Stack (half-res UnrealBloomPass for smooth 60 FPS; skipped on software WebGL)
     if (!this.isSoftwareGl) {
       const composer = new EffectComposer(this.renderer);
-      composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
       composer.setSize(width, height);
       composer.addPass(new RenderPass(this.scene, this.camera));
 
       const bloomPass = new UnrealBloomPass(
-        new THREE.Vector2(width, height),
+        new THREE.Vector2(Math.max(1, Math.floor(width * 0.5)), Math.max(1, Math.floor(height * 0.5))),
         this.settings.bloomIntensity,
-        0.24,
-        1.18,
+        0.26,
+        0.96,
       );
       bloomPass.enabled = this.settings.postProcessBloom;
       composer.addPass(bloomPass);
@@ -884,13 +943,15 @@ export class NeonBattlefield3D {
   private disposeHierarchy(root: THREE.Object3D): void {
     root.traverse((obj) => {
       const mesh = obj as THREE.Mesh;
-      if (mesh.geometry) {
+      if (mesh.geometry && !mesh.geometry.userData?.sharedResource) {
         mesh.geometry.dispose();
       }
       const mat = mesh.material;
       if (Array.isArray(mat)) {
-        for (const m of mat) m.dispose();
-      } else if (mat) {
+        for (const m of mat) {
+          if (!m.userData?.sharedResource) m.dispose();
+        }
+      } else if (mat && !mat.userData?.sharedResource) {
         mat.dispose();
       }
     });
@@ -988,11 +1049,16 @@ export class NeonBattlefield3D {
       roughness: baseRoughness,
       metalness: baseMetalness,
     });
+    enhanceTerrainMaterialWithWorldShader(groundMat);
     this.groundPlane = new THREE.Mesh(groundGeo, groundMat);
     this.groundPlane.rotation.x = -Math.PI / 2;
     this.groundPlane.position.set(cols * 0.5, 0, rows * 0.5);
     this.groundPlane.receiveShadow = !this.isSoftwareGl;
     this.mapGroup.add(this.groundPlane);
+
+    // Reset and tint persistent vehicle tire/tread tracks for the active biome
+    this.vehicleTracks?.clear();
+    this.vehicleTracks?.setBiomeTint(biome.surfaceType);
 
     // 2. Selective Transparent Tactical Overlay (keeps open ground 100% real satellite photo, tints roads/pads/crystals/chasms)
     const colorData = new Uint8Array(cols * rows * 4);
@@ -1145,39 +1211,11 @@ export class NeonBattlefield3D {
     tacticalOverlayMesh.position.set(cols * 0.5, 0.015, rows * 0.5);
     this.mapGroup.add(tacticalOverlayMesh);
 
-    // 2a. Shimmering 3D River / Glacial Stream / Toxic Channel Surface
+    // 2a. Photorealistic Animated 3D River / Glacial Stream / Coastline Water Surface
     if (riverCoords.length > 0) {
-      const riverGeo = new THREE.PlaneGeometry(1.04, 1.04);
+      const riverGeo = new THREE.PlaneGeometry(1.04, 1.04, 2, 2);
       riverGeo.rotateX(-Math.PI / 2);
-      const waterColor =
-        biome.surfaceType === 'snow'
-          ? 0x7dd3fc
-          : biome.surfaceType === 'toxic'
-            ? 0x22c55e
-            : biome.surfaceType === 'cavern'
-              ? 0x8b5cf6
-              : biome.surfaceType === 'sand'
-                ? 0x14b8a6
-                : 0x0ea5e9;
-      const waterEmissive =
-        biome.surfaceType === 'toxic'
-          ? 0x16a34a
-          : biome.surfaceType === 'cavern'
-            ? 0x6d28d9
-            : 0x0369a1;
-      const riverMat = new THREE.MeshStandardMaterial({
-        color: waterColor,
-        emissive: waterEmissive,
-        emissiveIntensity: biome.surfaceType === 'toxic' || biome.surfaceType === 'cavern' ? 0.85 : 0.35,
-        roughness: biome.surfaceType === 'snow' ? 0.16 : 0.1,
-        metalness: 0.45,
-        transparent: true,
-        opacity: 0.78,
-        depthWrite: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -2,
-        polygonOffsetUnits: -2,
-      });
+      const riverMat = createAnimatedWaterMaterial(biome.surfaceType);
       this.riverWaterMat = riverMat;
       const riverInst = new THREE.InstancedMesh(riverGeo, riverMat, riverCoords.length);
       riverInst.frustumCulled = false;
@@ -1380,21 +1418,93 @@ export class NeonBattlefield3D {
       this.mapGroup.add(spireGroup);
     }
 
-    // 6. Real-time DataTexture Fog of War Shroud (1 draw call even on 256x256!)
+    // 6. Real-time GPU GLSL Dynamic Fog of War Shader (soft 5-tap edge filtering + wind-drifting mist, 1 draw call!)
     this.fogBuffer = new Uint8Array(cols * rows * 4);
     this.fogTexture = new THREE.DataTexture(this.fogBuffer, cols, rows, THREE.RGBAFormat);
     this.fogTexture.magFilter = THREE.LinearFilter;
     this.fogTexture.minFilter = THREE.LinearFilter;
     this.fogTexture.needsUpdate = true;
 
-    const fogMat = new THREE.MeshBasicMaterial({
-      map: this.fogTexture,
+    this.fogShaderMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uFogTex: { value: this.fogTexture },
+        uTexelSize: { value: new THREE.Vector2(1 / cols, 1 / rows) },
+        uTime: { value: 0 },
+        uFogDensity: { value: this.settings.atmosphericFogDensity ?? 1.0 },
+        uWindDir: { value: new THREE.Vector2(0.032, 0.019) },
+        uFogTint: { value: new THREE.Color(0x0b1628) },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform sampler2D uFogTex;
+        uniform vec2 uTexelSize;
+        uniform float uTime;
+        uniform float uFogDensity;
+        uniform vec2 uWindDir;
+        uniform vec3 uFogTint;
+        varying vec2 vUv;
+
+        float hash21(vec2 p) {
+          p = fract(p * vec2(123.34, 456.21));
+          p += dot(p, p + 45.32);
+          return fract(p.x * p.y);
+        }
+
+        float valueNoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          float a = hash21(i);
+          float b = hash21(i + vec2(1.0, 0.0));
+          float c = hash21(i + vec2(0.0, 1.0));
+          float d = hash21(i + vec2(1.0, 1.0));
+          return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+        }
+
+        void main() {
+          // 5-tap smooth kernel eliminates harsh square fog tiles
+          vec4 c0 = texture2D(uFogTex, vUv);
+          vec4 c1 = texture2D(uFogTex, vUv + vec2(uTexelSize.x * 1.15, 0.0));
+          vec4 c2 = texture2D(uFogTex, vUv - vec2(uTexelSize.x * 1.15, 0.0));
+          vec4 c3 = texture2D(uFogTex, vUv + vec2(0.0, uTexelSize.y * 1.15));
+          vec4 c4 = texture2D(uFogTex, vUv - vec2(0.0, uTexelSize.y * 1.15));
+          float rawAlpha = c0.a * 0.44 + (c1.a + c2.a + c3.a + c4.a) * 0.14;
+
+          if (rawAlpha < 0.015) discard;
+
+          // Layered wind-drifting atmospheric mist across explored/unexplored zones
+          vec2 driftA = vUv * 22.0 + uWindDir * uTime * 3.4;
+          vec2 driftB = vUv * 41.0 - uWindDir.yx * uTime * 2.1;
+          float mist = valueNoise(driftA) * 0.62 + valueNoise(driftB) * 0.38;
+
+          float unexploredFactor = smoothstep(0.62, 0.90, rawAlpha);
+          float exploredEdge = smoothstep(0.05, 0.48, rawAlpha) * (1.0 - unexploredFactor);
+
+          vec3 baseCol = mix(uFogTint * 1.25, vec3(0.018, 0.028, 0.055), unexploredFactor);
+          vec3 mistCol = mix(baseCol, baseCol + vec3(0.055, 0.095, 0.145) * mist, 0.55 + exploredEdge * 0.45);
+
+          float densityScale = clamp(uFogDensity, 0.45, 1.55);
+          float finalAlpha = clamp(
+            rawAlpha * (0.86 + 0.18 * mist) * mix(0.84, 1.08, (densityScale - 0.45) / 1.1),
+            0.0,
+            0.94
+          );
+          gl_FragColor = vec4(mistCol, finalAlpha);
+        }
+      `,
       transparent: true,
       depthWrite: false,
     });
-    const fogMesh = new THREE.Mesh(new THREE.PlaneGeometry(cols, rows), fogMat);
+
+    const fogMesh = new THREE.Mesh(new THREE.PlaneGeometry(cols, rows), this.fogShaderMat);
     fogMesh.rotation.x = -Math.PI / 2;
-    fogMesh.position.set(cols * 0.5, 0.04, rows * 0.5);
+    fogMesh.position.set(cols * 0.5, 0.05, rows * 0.5);
     this.mapGroup.add(fogMesh);
 
     this.lastFogVersion = -1;
@@ -1701,6 +1811,7 @@ export class NeonBattlefield3D {
         roughness: 0.84,
         flatShading: true,
       });
+      enhanceFoliageMaterialWithWind(leafMat, isSand ? 0.05 : 0.085);
 
       const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, trees.length);
       const leaves = new THREE.InstancedMesh(leafGeo, leafMat, trees.length);
@@ -1787,6 +1898,7 @@ export class NeonBattlefield3D {
         roughness: 0.9,
         flatShading: true,
       });
+      enhanceFoliageMaterialWithWind(grassMat, 0.14);
       const grassInst = new THREE.InstancedMesh(grassGeo, grassMat, grasses.length);
       grassInst.frustumCulled = false;
       grasses.forEach((g, i) => {
@@ -2235,6 +2347,7 @@ export class NeonBattlefield3D {
         color: biome.surfaceType === 'snow' ? 0x6b8f8c : biome.surfaceType === 'toxic' ? 0x22c55e : 0x4d7c3d,
         roughness: 0.88,
       });
+      enhanceFoliageMaterialWithWind(stalkMat, 0.16);
       const stalkInst = new THREE.InstancedMesh(stalkGeo, stalkMat, reeds.length * 3);
       stalkInst.frustumCulled = false;
 
@@ -2346,6 +2459,7 @@ export class NeonBattlefield3D {
         metalness: 0.1,
         flatShading: true,
       });
+      enhanceFoliageMaterialWithWind(canopyMat, 0.075);
       const sporeMat = new THREE.MeshStandardMaterial({
         color: 0x86efac,
         emissive: 0x22ff66,
@@ -2586,6 +2700,87 @@ export class NeonBattlefield3D {
       coneInst.instanceMatrix.needsUpdate = true;
       coreInst.instanceMatrix.needsUpdate = true;
       this.mapGroup.add(coneInst, coreInst);
+    }
+
+    // S. Classic Isometric Industrial Desert Battlefield Polish:
+    // Elevated Rust-Bronze Industrial Pipelines & Military Supply Rail Segments along sector perimeters
+    if (biome.surfaceType === 'sand' || biome.surfaceType === 'industrial' || biome.surfaceType === 'earth') {
+      const pipeRuns: Array<{ x: number; z: number; rotY: number; len: number }> = [];
+      const railSegments: Array<{ x: number; z: number; rotY: number }> = [];
+      const map = this.sim.getMap();
+      const cols = map.cols;
+      const rows = map.rows;
+
+      // Deterministic perimeter pipeline conduits along map flanks (zero gameplay path interference)
+      for (let i = 4; i < cols - 4; i += 6) {
+        pipeRuns.push({ x: i + 0.5, z: 1.4, rotY: 0, len: 5.6 });
+        pipeRuns.push({ x: i + 0.5, z: rows - 1.4, rotY: 0, len: 5.6 });
+        if (i % 12 === 4) {
+          railSegments.push({ x: i + 0.5, z: 2.35, rotY: 0 });
+          railSegments.push({ x: i + 0.5, z: rows - 2.35, rotY: 0 });
+        }
+      }
+      for (let j = 6; j < rows - 6; j += 7) {
+        pipeRuns.push({ x: 1.4, z: j + 0.5, rotY: Math.PI / 2, len: 6.4 });
+        pipeRuns.push({ x: cols - 1.4, z: j + 0.5, rotY: Math.PI / 2, len: 6.4 });
+      }
+
+      if (pipeRuns.length > 0) {
+        const pipeGeo = new THREE.CylinderGeometry(0.11, 0.11, 1.0, 8);
+        pipeGeo.rotateZ(Math.PI / 2);
+        const stanchionGeo = new THREE.BoxGeometry(0.16, 0.42, 0.36);
+        const rustSteelMat = new THREE.MeshStandardMaterial({
+          color: biome.surfaceType === 'sand' ? 0x6b4c38 : 0x454d59,
+          roughness: 0.78,
+          metalness: 0.55,
+        });
+        const bronzeSupportMat = new THREE.MeshStandardMaterial({
+          color: 0x2e2a28,
+          roughness: 0.84,
+          metalness: 0.48,
+        });
+
+        const pipeInst = new THREE.InstancedMesh(pipeGeo, rustSteelMat, pipeRuns.length);
+        const stanchionInst = new THREE.InstancedMesh(stanchionGeo, bronzeSupportMat, pipeRuns.length);
+        pipeInst.frustumCulled = false;
+        stanchionInst.frustumCulled = false;
+
+        pipeRuns.forEach((p, idx) => {
+          dummy.position.set(p.x, 0.38, p.z);
+          dummy.rotation.set(0, p.rotY, 0);
+          dummy.scale.set(p.len, 1, 1);
+          dummy.updateMatrix();
+          pipeInst.setMatrixAt(idx, dummy.matrix);
+
+          dummy.position.set(p.x, 0.21, p.z);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          stanchionInst.setMatrixAt(idx, dummy.matrix);
+        });
+        pipeInst.instanceMatrix.needsUpdate = true;
+        stanchionInst.instanceMatrix.needsUpdate = true;
+        this.mapGroup.add(pipeInst, stanchionInst);
+      }
+
+      if (railSegments.length > 0) {
+        const railGeo = new THREE.BoxGeometry(5.2, 0.045, 0.48);
+        const railMat = new THREE.MeshStandardMaterial({
+          color: 0x3b3532,
+          roughness: 0.82,
+          metalness: 0.58,
+        });
+        const railInst = new THREE.InstancedMesh(railGeo, railMat, railSegments.length);
+        railInst.frustumCulled = false;
+        railSegments.forEach((r, idx) => {
+          dummy.position.set(r.x, 0.03, r.z);
+          dummy.rotation.set(0, r.rotY, 0);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          railInst.setMatrixAt(idx, dummy.matrix);
+        });
+        railInst.instanceMatrix.needsUpdate = true;
+        this.mapGroup.add(railInst);
+      }
     }
   }
 
@@ -2941,6 +3136,8 @@ export class NeonBattlefield3D {
   setSuperweaponMode(active: boolean): void {
     this.superweaponMode = active;
     if (active) {
+      this.radarTargetMode = false;
+      this.onRadarModeChanged?.(false);
       this.abilityTargetId = null;
       this.onAbilityTargetChanged?.(null);
       this.placementMode = null;
@@ -2949,20 +3146,39 @@ export class NeonBattlefield3D {
       this.onAttackMoveChanged?.(false);
       if (this.repairMode) this.setRepairMode(false);
     }
-    this.superweaponReticle.visible = active || this.abilityTargetId !== null;
+    this.superweaponReticle.visible = active || this.radarTargetMode || this.abilityTargetId !== null;
   }
 
-  setAbilityTargetMode(abilityId: string | null): void {
-    this.abilityTargetId = abilityId;
-    if (abilityId) {
+  setRadarTargetMode(active: boolean): void {
+    this.radarTargetMode = active;
+    if (active) {
       this.superweaponMode = false;
+      this.abilityTargetId = null;
+      this.onAbilityTargetChanged?.(null);
       this.placementMode = null;
       this.rebuildPlacementGhostModel();
       this.attackMoveMode = false;
       this.onAttackMoveChanged?.(false);
       if (this.repairMode) this.setRepairMode(false);
     }
-    this.superweaponReticle.visible = this.superweaponMode || abilityId !== null;
+    this.superweaponReticle.visible = this.superweaponMode || active || this.abilityTargetId !== null;
+    this.onRadarModeChanged?.(active);
+  }
+
+  setAbilityTargetMode(abilityId: string | null): void {
+    this.abilityTargetId = abilityId;
+    if (abilityId) {
+      this.superweaponMode = false;
+      this.radarTargetMode = false;
+      this.onRadarModeChanged?.(false);
+      this.placementMode = null;
+      this.rebuildPlacementGhostModel();
+      this.attackMoveMode = false;
+      this.onAttackMoveChanged?.(false);
+      if (this.repairMode) this.setRepairMode(false);
+    }
+    this.superweaponReticle.visible =
+      this.superweaponMode || this.radarTargetMode || abilityId !== null;
     this.onAbilityTargetChanged?.(abilityId);
   }
 
@@ -3001,14 +3217,48 @@ export class NeonBattlefield3D {
 
   applySettings(next: GameSettings): void {
     this.settings = { ...next };
+    const scal = resolveWorldScalabilityProfile(next, this.isSoftwareGl);
+
     if (this.renderer) {
       this.renderer.toneMappingExposure = next.exposure;
+      const targetDpr = Math.min(window.devicePixelRatio || 1, scal.maxDpr);
+      if (Math.abs(this.renderer.getPixelRatio() - targetDpr) > 0.05) {
+        this.renderer.setPixelRatio(targetDpr);
+        this.handleResize();
+      }
+      const wantShadows = !this.isSoftwareGl && next.shadowsEnabled;
+      this.renderer.shadowMap.enabled = wantShadows;
+      if (this.sunLight) {
+        this.sunLight.castShadow = wantShadows;
+        const targetMapSize = Math.min(next.shadowMapSize, scal.shadowMapSize);
+        if (wantShadows && this.sunLight.shadow.mapSize.width !== targetMapSize) {
+          this.sunLight.shadow.mapSize.set(targetMapSize, targetMapSize);
+          this.sunLight.shadow.map?.dispose();
+          this.sunLight.shadow.map = null;
+        }
+      }
     }
     if (this.bloomPass) {
       this.bloomPass.enabled = next.postProcessBloom;
       this.bloomPass.strength = next.bloomIntensity;
     }
+    if (this.rimLight) {
+      this.rimLight.intensity = next.rimLightIntensity ?? 0.48;
+    }
+
+    worldEnvUniforms.uWindEnabled.value = next.windFoliageEnabled ? 1 : 0;
+    worldEnvUniforms.uWetEnabled.value = next.wetSurfacesEnabled ? 1 : 0;
+    this.vehicleTracks?.setEnabledAndLimit(next.vehicleTracksEnabled, scal.maxVehicleTracks);
+    this.sound.setAmbientVolume(next.ambientAudioVolume);
     this.vfx?.updateSettings(this.settings);
+  }
+
+  /** Pauses expensive 3D battlefield rendering while full-screen modals are open. */
+  setRenderPaused(paused: boolean): void {
+    this.renderPaused = paused;
+    if (!paused) {
+      this.lastTimeMs = performance.now();
+    }
   }
 
   focusOnTile(col: number, row: number): void {
@@ -3088,6 +3338,7 @@ export class NeonBattlefield3D {
       this.superweaponMode = false;
       this.attackMoveMode = false;
       if (this.repairMode) this.setRepairMode(false);
+      this.vfx.clearBattlefieldResidue();
       this.rebuildPlacementGhostModel();
       this.rebuildMapWorld();
       this.focusOnPlayerBase();
@@ -3145,39 +3396,65 @@ export class NeonBattlefield3D {
       const endY = 0.52;
       const endZ = event.toRow + 0.5;
 
-      // Niagara Beam for Laser / Ion directed energy; Niagara Ribbon Projectile for Kinetic / Explosive shells & missiles
-      if (event.weaponType === WeaponType.Laser || event.weaponType === WeaponType.Ion) {
-        const isIon = event.weaponType === WeaponType.Ion;
-        this.vfx.spawnNiagaraBeam(
-          startX,
-          startY,
-          startZ,
-          endX,
-          endY,
-          endZ,
-          event.color,
-          isIon ? 0.08 : 0.055,
-          isIon ? 0.28 : 0.2,
-          isIon || event.splashRadius > 0,
-        );
-      } else {
-        this.vfx.spawnNiagaraRibbonProjectile(
-          startX,
-          startY,
-          startZ,
-          endX,
-          endY,
-          endZ,
-          event.color,
-          event.weaponType,
-          event.splashRadius,
-        );
-      }
+      // Route all 11 weapon classes (Machine Gun, Autocannon, Laser, Plasma, Railgun, Missile, Artillery, Ion, Quantum, EMP, Torpedo)
+      this.vfx.spawnWeaponVfx(
+        startX,
+        startY,
+        startZ,
+        endX,
+        endY,
+        endZ,
+        event.color,
+        event.weaponType,
+        event.splashRadius,
+      );
       // Instant combat hit-ignition flame flare & metallic/laser impact acoustics on struck target
       const hitTargetHpRatio = this.estimateTargetHpRatioNear(event.toCol, event.toRow);
       this.vfx.triggerHitIgnition(endX, endY, endZ, event.weaponType, hitTargetHpRatio, event.color);
       this.sound.playWeaponFire(event.weaponType);
       this.sound.playImpactHit(event.weaponType);
+    } else if (event.type === 'unit_destroyed') {
+      if (!this.sim.isTileVisibleToPlayer(event.col, event.row)) return;
+      const tpl = UNIT_TEMPLATES[event.classId];
+      if (
+        tpl &&
+        tpl.category !== UnitCategory.Infantry &&
+        tpl.category !== UnitCategory.Naval
+      ) {
+        const wreckKind: WreckageKind =
+          tpl.category === UnitCategory.Walker || tpl.category === UnitCategory.Experimental
+            ? 'mech'
+            : tpl.category === UnitCategory.Aircraft || tpl.category === UnitCategory.Drone
+              ? 'aircraft'
+              : 'vehicle';
+        const wreckScale =
+          tpl.category === UnitCategory.Walker || tpl.category === UnitCategory.Experimental
+            ? 1.18
+            : 0.92;
+        this.vfx.spawnDestructionWreckage(
+          event.col + 0.5,
+          event.row + 0.5,
+          wreckKind,
+          wreckScale,
+          this.sim.getTeamInfo(event.team).colorNum,
+        );
+      }
+    } else if (event.type === 'building_destroyed') {
+      if (!this.sim.isTileVisibleToPlayer(event.col, event.row)) return;
+      const isWall = event.typeId === BuildingTypeId.FortifiedWall;
+      const isTower =
+        event.typeId === BuildingTypeId.DefenseTower ||
+        event.typeId === BuildingTypeId.ArtilleryTurret;
+      const wreckKind: WreckageKind = isWall ? 'wall' : isTower ? 'tower' : 'building';
+      const span = Math.max(event.widthTiles, event.heightTiles);
+      const wreckScale = isWall ? 0.9 : isTower ? 1.05 : Math.min(1.85, 0.72 * span);
+      this.vfx.spawnDestructionWreckage(
+        event.col,
+        event.row,
+        wreckKind,
+        wreckScale,
+        event.color,
+      );
     } else if (event.type === 'explosion') {
       if (event.size !== 'ion' && !this.sim.isTileVisibleToPlayer(event.col, event.row)) return;
       const visualSize = event.size === 'building' ? 'large' : event.size;
@@ -3333,19 +3610,24 @@ export class NeonBattlefield3D {
   private updateWeatherParticles(dt: number): void {
     const weather = this.sim.getWeatherState();
     const intensity = weather.intensity;
+    const biome = BIOMES[this.sim.getMap().biomeId];
 
-    // Acid Rain Animation
-    const showRain = weather.type === WeatherType.NeonAcidRain && intensity > 0.03;
+    // Acid Rain & Ion Thunderstorm Driving Rain Streaks
+    const isAcidRain = weather.type === WeatherType.NeonAcidRain && intensity > 0.03;
+    const isIonRain = weather.type === WeatherType.IonStorm && intensity > 0.18;
+    const showRain = isAcidRain || isIonRain;
     this.rainLines.visible = showRain;
     if (showRain) {
       const mat = this.rainLines.material as THREE.LineBasicMaterial;
-      mat.opacity = Math.min(0.75, intensity * 0.72);
+      mat.color.setHex(isAcidRain ? 0x6bffa8 : 0xc4b5fd);
+      mat.opacity = Math.min(0.76, intensity * (isAcidRain ? 0.72 : 0.48));
       const count = this.rainOffsets.length / 3;
-      const fallSpeed = 24 * dt;
+      const fallSpeed = (isIonRain ? 29 : 24) * dt;
+      const windDrift = (isIonRain ? 6.5 : 3.2) * dt;
       for (let i = 0; i < count; i++) {
         const oi = i * 3;
         this.rainOffsets[oi + 1] -= fallSpeed;
-        this.rainOffsets[oi] -= 3.2 * dt;
+        this.rainOffsets[oi] -= windDrift;
         if (this.rainOffsets[oi + 1] < 0) {
           this.rainOffsets[oi + 1] = 18 + Math.random() * 4;
           this.rainOffsets[oi] = (Math.random() - 0.5) * 42;
@@ -3358,20 +3640,23 @@ export class NeonBattlefield3D {
         this.rainPositions[pi] = x;
         this.rainPositions[pi + 1] = y;
         this.rainPositions[pi + 2] = z;
-        this.rainPositions[pi + 3] = x - 0.24;
+        this.rainPositions[pi + 3] = x - (isIonRain ? 0.46 : 0.24);
         this.rainPositions[pi + 4] = y - 1.35;
         this.rainPositions[pi + 5] = z + 0.14;
       }
       (this.rainLines.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
     }
 
-    // Ion Storm Sparks / Crystal Fog Spores / Ambient Biome Snowflakes & Desert Sand Motes
-    const biome = BIOMES[this.sim.getMap().biomeId];
+    // Ion Storm Sparks / Crystal Fog Spores / Blizzard Snowfall / Sandstorm Dust / Volcanic Ash & Embers
     const isIon = weather.type === WeatherType.IonStorm && intensity > 0.03;
     const isFog = weather.type === WeatherType.CrystalFog && intensity > 0.03;
-    const isAmbientSnow = !isIon && !isFog && !showRain && biome.surfaceType === 'snow';
-    const isAmbientSand = !isIon && !isFog && !showRain && biome.surfaceType === 'sand';
-    const showStorm = isIon || isFog || isAmbientSnow || isAmbientSand;
+    const isBlizzard = weather.type === WeatherType.Blizzard && intensity > 0.03;
+    const isSandstorm = weather.type === WeatherType.Sandstorm && intensity > 0.03;
+    const isVolcanicAsh = weather.type === WeatherType.VolcanicAsh && intensity > 0.03;
+    const isAmbientSnow = !isIon && !isFog && !isBlizzard && !isSandstorm && !isVolcanicAsh && !showRain && biome.surfaceType === 'snow';
+    const isAmbientSand = !isIon && !isFog && !isBlizzard && !isSandstorm && !isVolcanicAsh && !showRain && biome.surfaceType === 'sand';
+    const isAmbientEmber = !isIon && !isFog && !isBlizzard && !isSandstorm && !isVolcanicAsh && !showRain && (biome.surfaceType === 'lunar' || biome.surfaceType === 'cavern');
+    const showStorm = isIon || isFog || isBlizzard || isSandstorm || isVolcanicAsh || isAmbientSnow || isAmbientSand || isAmbientEmber;
     this.stormPoints.visible = showStorm;
     if (showStorm) {
       const mat = this.stormPoints.material as THREE.PointsMaterial;
@@ -3381,12 +3666,28 @@ export class NeonBattlefield3D {
         mat.opacity = Math.min(0.85, intensity * 0.78);
       } else if (isFog) {
         mat.color.setHex(0x39ff88);
+        mat.size = 4.8;
+        mat.opacity = Math.min(0.85, intensity * 0.54);
+      } else if (isBlizzard) {
+        mat.color.setHex(0xf0f9ff);
+        mat.size = 4.2;
+        mat.opacity = Math.min(0.92, 0.38 + intensity * 0.56);
+      } else if (isSandstorm) {
+        mat.color.setHex(0xf59e0b);
         mat.size = 4.6;
-        mat.opacity = Math.min(0.85, intensity * 0.52);
+        mat.opacity = Math.min(0.78, 0.25 + intensity * 0.52);
+      } else if (isVolcanicAsh) {
+        mat.color.setHex(0xff7a2f);
+        mat.size = 4.0;
+        mat.opacity = Math.min(0.88, 0.3 + intensity * 0.58);
       } else if (isAmbientSnow) {
         mat.color.setHex(0xe8f6ff);
         mat.size = 3.2;
         mat.opacity = 0.65;
+      } else if (isAmbientEmber) {
+        mat.color.setHex(0xff6b2b);
+        mat.size = 2.6;
+        mat.opacity = 0.42;
       } else {
         mat.color.setHex(0xe6be8a);
         mat.size = 2.8;
@@ -3394,8 +3695,32 @@ export class NeonBattlefield3D {
       }
       const count = this.stormSeeds.length / 3;
       const t = this.sim.getElapsedSeconds();
-      const windX = isIon ? 7.5 : isAmbientSand ? 5.2 : isAmbientSnow ? 1.4 : 1.6;
-      const windY = isAmbientSnow ? -2.4 : isIon ? 0.4 : isAmbientSand ? 0.15 : 0.85;
+      const windX = isSandstorm
+        ? 13.5
+        : isBlizzard
+          ? 9.8
+          : isIon
+            ? 7.5
+            : isVolcanicAsh
+              ? 4.2
+              : isAmbientSand
+                ? 5.2
+                : isAmbientSnow
+                  ? 1.4
+                  : 1.6;
+      const windY = isBlizzard
+        ? -6.8
+        : isVolcanicAsh
+          ? -2.1
+          : isAmbientSnow
+            ? -2.4
+            : isAmbientEmber
+              ? 1.15
+              : isIon
+                ? 0.4
+                : isSandstorm || isAmbientSand
+                  ? -0.35
+                  : 0.85;
       for (let i = 0; i < count; i++) {
         const si = i * 3;
         this.stormSeeds[si] += windX * dt;
@@ -3699,48 +4024,10 @@ export class NeonBattlefield3D {
 
   // ==================== ENTITY SYNC ====================
 
-  private createHealthBarMeshes(width: number): { bg: THREE.Mesh; fill: THREE.Mesh } {
-    const barHeight = 0.25;
-    const innerWidth = Math.max(0.24, width - 0.06);
-    const innerHeight = 0.17;
-    const bg = new THREE.Mesh(
-      new THREE.PlaneGeometry(width, barHeight),
-      new THREE.MeshBasicMaterial({
-        color: 0x050205,
-        transparent: true,
-        opacity: 0.96,
-        depthTest: false,
-        toneMapped: false,
-      }),
-    );
-    // Dark crimson track behind the red fill so missing HP is clearly readable
-    const track = new THREE.Mesh(
-      new THREE.PlaneGeometry(innerWidth, innerHeight),
-      new THREE.MeshBasicMaterial({
-        color: 0x3b070e,
-        depthTest: false,
-        toneMapped: false,
-      }),
-    );
-    track.position.set(0, 0, 0.005);
-    track.renderOrder = 20;
-    bg.add(track);
-
-    // Anchor fill to left edge of bg so scaling X drains cleanly right-to-left
-    const fillGeo = new THREE.PlaneGeometry(innerWidth, innerHeight);
-    fillGeo.translate(innerWidth * 0.5, 0, 0);
-    const fill = new THREE.Mesh(
-      fillGeo,
-      new THREE.MeshBasicMaterial({
-        color: 0xff1628,
-        depthTest: false,
-        toneMapped: false,
-      }),
-    );
-    fill.position.set(-innerWidth * 0.5, 0, 0.012);
-    fill.renderOrder = 21;
-    bg.add(fill);
-    return { bg, fill };
+  private resolveTeamAffiliation(team: number): HealthBarAffiliation {
+    if (team === PLAYER_TEAM) return 'player';
+    if (team < 0) return 'neutral';
+    return 'enemy';
   }
 
   private createSelectionBrackets(radius: number, colorHex: number): THREE.Group {
@@ -3803,6 +4090,15 @@ export class NeonBattlefield3D {
     buildingMap.clear();
     for (const b of buildings) buildingMap.set(b.id, b);
 
+    // Begin Single-Draw-Call AAA Instanced Health & Shield Bar pass
+    const barResScale = computeResolutionScaleFactor(
+      this.container.clientHeight || window.innerHeight || 1080,
+      this.zoom,
+    );
+    const inspectedEnemyUnitId = this.sim.getInspectedEnemyUnitId();
+    const inspectedEnemyBuildingId = this.sim.getInspectedEnemyBuildingId();
+    this.healthBarSystem.beginFrame(elapsedSec);
+
     // 1. Buildings
     const aliveBIds = this.aliveBIdSet;
     aliveBIds.clear();
@@ -3832,11 +4128,6 @@ export class NeonBattlefield3D {
         selectRing.visible = false;
         root.add(selectRing);
 
-        const { bg, fill } = this.createHealthBarMeshes(1.72);
-        bg.position.set(0, 2.38, 0);
-        bg.renderOrder = 20;
-        root.add(bg);
-
         // Overhead pulsing Repair Wrench indicator for buildings under active repair
         const repairBadge = new THREE.Mesh(
           new THREE.PlaneGeometry(0.62, 0.62),
@@ -3852,17 +4143,25 @@ export class NeonBattlefield3D {
         repairBadge.visible = false;
         root.add(repairBadge);
 
-        // Floating holographic energy output badge for Power Reactors (+80 MW) & Command Cores (+30 MW)
+        // Floating holographic energy output badge for Power Reactors (+60/+105/+155 MW) & Command Cores (+30 MW)
         const bTpl = BUILDING_TEMPLATES[b.typeId];
         let powerBadge: THREE.Mesh | undefined;
+        let initialPowerMw: number | undefined;
         if (bTpl.powerDelta > 0) {
-          let pTex = this.powerBadgeTextures.get(bTpl.powerDelta);
+          let effectivePowerMw = bTpl.powerDelta;
+          if (b.typeId === BuildingTypeId.PowerReactor) {
+            const lvl = (b.upgradeLevel ?? 1) as 1 | 2 | 3;
+            const tierSpec = POWER_REACTOR_UPGRADE_TIERS[lvl - 1] ?? POWER_REACTOR_UPGRADE_TIERS[0];
+            effectivePowerMw += tierSpec.bonusPowerMw;
+          }
+          initialPowerMw = effectivePowerMw;
+          let pTex = this.powerBadgeTextures.get(effectivePowerMw);
           if (!pTex) {
-            pTex = createPowerOutputBadgeTexture(bTpl.powerDelta);
-            this.powerBadgeTextures.set(bTpl.powerDelta, pTex);
+            pTex = createPowerOutputBadgeTexture(effectivePowerMw);
+            this.powerBadgeTextures.set(effectivePowerMw, pTex);
           }
           powerBadge = new THREE.Mesh(
-            new THREE.PlaneGeometry(bTpl.powerDelta >= 50 ? 1.62 : 1.38, bTpl.powerDelta >= 50 ? 0.54 : 0.46),
+            new THREE.PlaneGeometry(effectivePowerMw >= 50 ? 1.62 : 1.38, effectivePowerMw >= 50 ? 0.54 : 0.46),
             new THREE.MeshBasicMaterial({
               map: pTex,
               transparent: true,
@@ -3889,10 +4188,10 @@ export class NeonBattlefield3D {
           root,
           model,
           selectRing,
-          hpBarBg: bg,
-          hpBarFill: fill,
+          hpAnim: createHealthBarAnimState(b.hp / Math.max(1, b.maxHp), 0),
           repairBadge,
           powerBadge,
+          lastPowerMw: initialPowerMw,
           constructionRig,
           typeId: b.typeId,
           damageSmokeAccum: Math.random() * 0.4,
@@ -4003,9 +4302,162 @@ export class NeonBattlefield3D {
         }
       }
 
+      // 5-Level Power Grid speed & visual feedback (Level 1 Deficit sparks, Level 3-5 faster machinery, Level 5 Overdrive VFX)
+      const teamPowerGrid = this.sim.getEconomy(b.team).powerGrid;
+      const powerLevel = teamPowerGrid?.level ?? 2;
+      const machineryMult =
+        powerLevel === 1 ? 0.42 : powerLevel === 3 ? 1.15 : powerLevel === 4 ? 1.28 : powerLevel === 5 ? 1.48 : 1.0;
+
+      // Toggle Tier II / Tier III modular visual expansions on Nuclear Power Plants
+      const reactorTier2 = vis.model.userData.reactorTier2Group as THREE.Group | undefined;
+      const reactorTier3 = vis.model.userData.reactorTier3Group as THREE.Group | undefined;
+      if (reactorTier2) reactorTier2.visible = b.isComplete && (b.upgradeLevel ?? 1) >= 2;
+      if (reactorTier3) reactorTier3.visible = b.isComplete && (b.upgradeLevel ?? 1) >= 3;
+
+      const reactorPlantCoreMat = vis.model.userData.reactorCoreMat as THREE.MeshStandardMaterial | undefined;
+      if (reactorPlantCoreMat) {
+        const tierBoost = ((b.upgradeLevel ?? 1) - 1) * 0.14;
+        const levelScale = powerLevel === 1 ? 0.35 : powerLevel === 5 ? 1.28 : 1.0;
+        const uScale = this.settings.unitEmissiveScale ?? 0.85;
+        reactorPlantCoreMat.emissiveIntensity =
+          (0.48 + tierBoost + Math.sin(bTime * 3.0) * 0.1) * levelScale * uScale;
+      }
+
+      // Level 5 Maximum Overdrive blue-gold subtle energy wisps & Level 1 Deficit red electrical warning sparks
+      if (b.isComplete) {
+        const isFactoryOrReactor =
+          b.typeId === BuildingTypeId.PowerReactor ||
+          b.typeId === BuildingTypeId.WarFactory ||
+          b.typeId === BuildingTypeId.Barracks ||
+          b.typeId === BuildingTypeId.CrystalRefinery ||
+          b.typeId === BuildingTypeId.MechAssembly;
+        if (isFactoryOrReactor && powerLevel === 5 && Math.random() < dt * 0.85) {
+          const odColor = Math.random() < 0.55 ? 0x38bdf8 : 0xfbbf24;
+          this.vfx.emitParticles(
+            cx + (Math.random() - 0.5) * 0.9,
+            1.35 + Math.random() * 0.5,
+            cz + (Math.random() - 0.5) * 0.9,
+            1,
+            odColor,
+            0.55,
+            1.35,
+            0.75,
+            0.16,
+          );
+        } else if (isFactoryOrReactor && powerLevel === 1 && Math.random() < dt * 1.35) {
+          this.vfx.emitParticles(
+            cx + (Math.random() - 0.5) * 0.8,
+            0.95 + Math.random() * 0.4,
+            cz + (Math.random() - 0.5) * 0.8,
+            2,
+            0xef4444,
+            2.1,
+            -3.8,
+            0.32,
+            0.12,
+          );
+        }
+      }
+
       // Subtle living cooling steam wisps from completed Power Reactors & Crystal Refineries
-      if (b.isComplete && vis.model.userData.emitSteam && Math.random() < dt * 0.55) {
+      if (b.isComplete && vis.model.userData.emitSteam && Math.random() < dt * 0.55 * machineryMult) {
         this.vfx.emitParticles(cx + (Math.random() - 0.5) * 0.6, 1.85, cz - 0.2, 1, 0xdbeafe, 0.45, 0.9, 1.35, 0.22);
+      }
+
+      // AAA Advanced Mineral Refinery living machinery, 3-Tier expansion & Damage Feedback
+      if (vis.model.userData.isAdvancedRefinery) {
+        const refLevel = b.upgradeLevel ?? 1;
+        const tier2Group = vis.model.userData.refineryTier2Group as THREE.Group | undefined;
+        const tier3Group = vis.model.userData.refineryTier3Group as THREE.Group | undefined;
+        if (tier2Group) tier2Group.visible = b.isComplete && refLevel >= 2;
+        if (tier3Group) tier3Group.visible = b.isComplete && refLevel >= 3;
+
+        if (b.isComplete) {
+          // 1. Moving ore crystals riding up the sloped Crystal Conveyor System
+          const convCrystals = vis.model.userData.refineryConveyorCrystals as
+            | Array<{
+                mesh: THREE.Mesh;
+                offset: number;
+                startX: number;
+                endX: number;
+                startZ: number;
+                endZ: number;
+                startY: number;
+                endY: number;
+              }>
+            | undefined;
+          if (convCrystals) {
+            const speed = (0.24 + (refLevel - 1) * 0.08) * machineryMult;
+            for (const c of convCrystals) {
+              const t = (bTime * speed + c.offset) % 1;
+              c.mesh.position.set(
+                THREE.MathUtils.lerp(c.startX, c.endX, t),
+                THREE.MathUtils.lerp(c.startY, c.endY, t),
+                THREE.MathUtils.lerp(c.startZ, c.endZ, t),
+              );
+              c.mesh.rotation.y = bTime * 2.1 + c.offset * 6.28;
+            }
+          }
+
+          // 2. Articulated Industrial Robotic Arms lifting & pouring ore
+          const roboArms = vis.model.userData.refineryRoboticArms as
+            | Array<{ pivot: THREE.Group; forearm: THREE.Group; phase: number }>
+            | undefined;
+          if (roboArms) {
+            for (const arm of roboArms) {
+              arm.pivot.rotation.y = Math.sin(bTime * 1.15 * machineryMult + arm.phase) * 0.55;
+              arm.forearm.rotation.x = -0.18 + Math.sin(bTime * 2.3 * machineryMult + arm.phase) * 0.28;
+            }
+          }
+
+          // 3. Restrained Realistic Military Energy Reactor & Molten Smelting Chamber heat
+          const smelterMat = vis.model.userData.refinerySmelterMat as
+            | THREE.MeshStandardMaterial
+            | undefined;
+          if (smelterMat) {
+            smelterMat.emissiveIntensity =
+              (0.58 + Math.sin(bTime * 4.4) * 0.14 + (refLevel - 1) * 0.08) *
+              (this.settings.unitEmissiveScale ?? 0.85);
+          }
+          const reactorMat = vis.model.userData.refineryReactorMat as
+            | THREE.MeshStandardMaterial
+            | undefined;
+          if (reactorMat) {
+            reactorMat.emissiveIntensity =
+              (0.48 + Math.sin(bTime * 3.1) * 0.14 + (refLevel - 1) * 0.1) *
+              (this.settings.unitEmissiveScale ?? 0.85);
+          }
+
+          // 4. Industrial Damage Feedback (heavy smoke below 65% HP, electric sparks below 35% HP)
+          const hpRatio = b.maxHp > 0 ? b.hp / b.maxHp : 1;
+          if (hpRatio < 0.65 && Math.random() < dt * (hpRatio < 0.35 ? 3.2 : 1.4)) {
+            this.vfx.emitParticles(
+              cx + (Math.random() - 0.5) * 0.9,
+              1.15 + Math.random() * 0.5,
+              cz + (Math.random() - 0.5) * 0.8,
+              1,
+              0x334155,
+              0.6,
+              1.15,
+              1.4,
+              0.3,
+            );
+          }
+          if (hpRatio < 0.35 && Math.random() < dt * 4.5) {
+            const sparkColor = Math.random() < 0.5 ? 0x38bdf8 : 0xfbbf24;
+            this.vfx.emitParticles(
+              cx + (Math.random() - 0.5) * 1.1,
+              0.85 + Math.random() * 0.7,
+              cz + (Math.random() - 0.5) * 1.0,
+              2,
+              sparkColor,
+              2.6,
+              -4.2,
+              0.38,
+              0.14,
+            );
+          }
+        }
       }
 
       const beam = vis.model.userData.volumetricBeam as THREE.Mesh | undefined;
@@ -4092,28 +4544,52 @@ export class NeonBattlefield3D {
         }
       }
 
-      // Soft low-glare building neon emissives synced with MPC energy multiplier
+      // Restrained Realistic Sci-Fi Military building neon accents (70% glare reduction)
       const neonMats = vis.model.userData.neonMaterials as THREE.MeshStandardMaterial[] | undefined;
       if (neonMats) {
+        const bldEmissive = 0.32 * nightBoost * (this.settings.unitEmissiveScale ?? 0.85);
         for (const m of neonMats) {
-          m.emissiveIntensity = 0.78 * nightBoost;
+          m.emissiveIntensity = bldEmissive;
         }
       }
 
-      vis.selectRing.visible = b.selected;
-      const hpRatio = Math.max(0, Math.min(1, b.hp / b.maxHp));
+      vis.selectRing.visible = b.selected || b.id === inspectedEnemyBuildingId;
+      const hpRatio = Math.max(0, Math.min(1, b.hp / Math.max(1, b.maxHp)));
+      stepHealthBarAnimState(vis.hpAnim, hpRatio, 0, dt);
+
+      const isHoveredBld = this.hoveredBuildingId === b.id;
+      const isInspectedBld = inspectedEnemyBuildingId === b.id;
       const showHp =
         this.settings.alwaysShowHpBars ||
         b.selected ||
-        hpRatio < 0.99 ||
+        isHoveredBld ||
+        isInspectedBld ||
+        vis.hpAnim.recentDamageTimer > 0 ||
         !b.isComplete ||
         b.isRepairing;
-      vis.hpBarBg.visible = showHp;
       if (showHp) {
-        vis.hpBarBg.quaternion.copy(this.camera.quaternion);
-        vis.hpBarFill.scale.x = Math.max(0.01, hpRatio);
-        (vis.hpBarFill.material as THREE.MeshBasicMaterial).color.setHex(
-          hpRatio > 0.5 ? 0xff1628 : hpRatio > 0.25 ? 0xe51224 : 0xc20818,
+        const bTplSize = BUILDING_TEMPLATES[b.typeId];
+        const sizing = getBuildingHealthBarSizing(b.widthTiles, bTplSize.isWall);
+        this.healthBarSystem.submit(
+          {
+            x: cx,
+            y: bTplSize.isWall ? 1.55 : 2.46,
+            z: cz,
+            width: sizing.width,
+            height: sizing.height,
+            hpRatio,
+            trailHpRatio: vis.hpAnim.displayHp,
+            shieldRatio: 0,
+            trailShieldRatio: 0,
+            hasShield: false,
+            damageFlash: vis.hpAnim.damageFlash,
+            segments: sizing.segments,
+            affiliation: this.resolveTeamAffiliation(b.team),
+            factionId: b.factionId,
+            isHighlighted: b.selected || isHoveredBld || isInspectedBld,
+          },
+          this.camera.quaternion,
+          barResScale,
         );
       }
 
@@ -4146,11 +4622,27 @@ export class NeonBattlefield3D {
         vis.repairBadge.scale.set(pulse, pulse, 1);
       }
 
-      // Floating holographic Power Output Badge (⚡ +80 MW on Power Reactor, ⚡ +30 MW on Command Core)
+      // Floating holographic Power Output Badge (dynamically reflects Power Reactor Tier I/II/III upgrades)
       if (vis.powerBadge) {
         const showPower = b.isComplete && (b.team === PLAYER_TEAM || b.typeId === BuildingTypeId.PowerReactor);
         vis.powerBadge.visible = showPower;
         if (showPower) {
+          if (b.typeId === BuildingTypeId.PowerReactor) {
+            const lvl = (b.upgradeLevel ?? 1) as 1 | 2 | 3;
+            const tierSpec = POWER_REACTOR_UPGRADE_TIERS[lvl - 1] ?? POWER_REACTOR_UPGRADE_TIERS[0];
+            const currentPowerMw = BUILDING_TEMPLATES[b.typeId].powerDelta + tierSpec.bonusPowerMw;
+            if (vis.lastPowerMw !== currentPowerMw) {
+              let pTex = this.powerBadgeTextures.get(currentPowerMw);
+              if (!pTex) {
+                pTex = createPowerOutputBadgeTexture(currentPowerMw);
+                this.powerBadgeTextures.set(currentPowerMw, pTex);
+              }
+              const mat = vis.powerBadge.material as THREE.MeshBasicMaterial;
+              mat.map = pTex;
+              mat.needsUpdate = true;
+              vis.lastPowerMw = currentPowerMw;
+            }
+          }
           vis.powerBadge.quaternion.copy(this.camera.quaternion);
           const baseBadgeY = b.isRepairing ? 3.45 : 2.92;
           vis.powerBadge.position.y = baseBadgeY + Math.sin(bTime * 2.4) * 0.06;
@@ -4185,13 +4677,20 @@ export class NeonBattlefield3D {
       let vis = this.unitVisuals.get(u.id);
       if (!vis) {
         const root = new THREE.Group();
-        const teamColor = this.sim.getTeamInfo(u.team).colorNum;
+        const teamInfo = this.sim.getTeamInfo(u.team);
+        const teamColor = teamInfo.colorNum;
         const spawnTpl = UNIT_TEMPLATES[u.classId];
+        const unitFactionId = spawnTpl.factionOnly ?? teamInfo.factionId;
         const modelColor =
           u.team === PLAYER_TEAM && spawnTpl.factionOnly
             ? FACTIONS[spawnTpl.factionOnly].primaryColor
             : teamColor;
-        const model = createUnitModel(u.classId, modelColor, this.textures.neonHalo);
+        const model = createUnitModel(
+          u.classId,
+          modelColor,
+          this.textures.neonHalo,
+          unitFactionId,
+        );
         root.add(model);
 
         const r = spawnTpl.radius * 1.52;
@@ -4232,26 +4731,7 @@ export class NeonBattlefield3D {
         coverRing.visible = false;
         root.add(coverRing);
 
-        const { bg, fill } = this.createHealthBarMeshes(1.06);
-        const barY = UNIT_TEMPLATES[u.classId].isAircraft ? 2.38 : 1.28;
-        bg.position.set(0, barY, 0);
-        bg.renderOrder = 20;
-        root.add(bg);
-
-        const shieldInnerW = 1.0;
-        const shieldGeo = new THREE.PlaneGeometry(shieldInnerW, 0.065);
-        shieldGeo.translate(shieldInnerW * 0.5, 0, 0);
-        const shieldBarFill = new THREE.Mesh(
-          shieldGeo,
-          new THREE.MeshBasicMaterial({
-            color: 0x38bdf8,
-            depthTest: false,
-          }),
-        );
-        shieldBarFill.position.set(-shieldInnerW * 0.5, 0.145, 0.01);
-        shieldBarFill.renderOrder = 22;
-        shieldBarFill.visible = false;
-        bg.add(shieldBarFill);
+        const barY = UNIT_TEMPLATES[u.classId].isAircraft ? 2.44 : 1.32;
 
         // Overhead Veteran Rank Emblem directly above unit health/shield bars
         const rankBadge = new THREE.Mesh(
@@ -4301,9 +4781,10 @@ export class NeonBattlefield3D {
           selectRing,
           selectBrackets,
           coverRing,
-          hpBarBg: bg,
-          hpBarFill: fill,
-          shieldBarFill,
+          hpAnim: createHealthBarAnimState(
+            u.hp / Math.max(1, u.maxHp),
+            u.maxShield > 0 ? u.shield / Math.max(1, u.maxShield) : 0,
+          ),
           rankBadge,
           repairBadge,
           lastRank: VeterancyRank.Rookie,
@@ -4317,6 +4798,8 @@ export class NeonBattlefield3D {
           prevZ: u.row + 0.5,
           damageSmokeAccum: Math.random() * 0.45,
           dustAccum: Math.random() * 0.25,
+          engineTrailAccum: Math.random() * 0.14,
+          trackAccum: Math.random() * 0.18,
         };
         this.unitVisuals.set(u.id, vis);
       }
@@ -4374,6 +4857,15 @@ export class NeonBattlefield3D {
           vis.dustAccum = 0;
           this.vfx.emitParticles(worldX, 0.08, worldZ, 1, dustColor, 1.35, -4.5, 0.55, 0.3);
         }
+        // Stamp realistic persistent armored tank treads & vehicle tire tracks onto terrain
+        if (tpl.category !== UnitCategory.Infantry && tpl.category !== UnitCategory.Naval) {
+          vis.trackAccum += moveDist;
+          if (vis.trackAccum >= 0.52) {
+            vis.trackAccum = 0;
+            const trackWidth = THREE.MathUtils.clamp(tpl.radius * 1.65, 0.65, 1.55);
+            this.vehicleTracks?.stampTrack(worldX, worldZ, vis.currentYaw, trackWidth);
+          }
+        }
       }
 
       // Independent Turret Rotation toward current combat target (unit or building)
@@ -4427,6 +4919,163 @@ export class NeonBattlefield3D {
         auraRing.scale.set(pulse, pulse, 1);
       }
 
+      // Ultra-Futuristic Mechanical Rig Animation with 5-tier PC Graphics Scalability LOD
+      const scal = resolveWorldScalabilityProfile(this.settings, this.isSoftwareGl);
+      const distFromCam = Math.hypot(worldX - this.camX, worldZ - this.camZ);
+      const lodDetail =
+        u.selected || (this.zoom >= 1.25 && distFromCam < scal.lodHeroDist)
+          ? 'hero'
+          : this.zoom >= 0.72 && distFromCam < scal.lodHighDist
+            ? 'high'
+            : distFromCam < scal.lodMediumDist
+              ? 'medium'
+              : 'far';
+      const isInCombat = Boolean(u.targetEntityId) || vis.recoil > 0.06;
+      // 3D Dynamic Mineral Cargo System for Harvesters (EMPTY -> LOADING -> LOADED/TRANSPORT -> UNLOADING)
+      const harvesterOreChunks = vis.model.userData.harvesterOreChunks as THREE.Mesh[] | undefined;
+      if (harvesterOreChunks && harvesterOreChunks.length > 0) {
+        const cap = Math.max(1, tpl.harvestCapacity ?? 100);
+        const cargoRatio = THREE.MathUtils.clamp(u.cargo / cap, 0, 1);
+        const isUnloading = Boolean(u.isUnloading);
+        const isLoading = Boolean(u.isLoadingOre);
+
+        // 1. EMPTY vs LOADED 3D Ore Chunks strictly bounded inside open metal dump hopper
+        const visibleCount =
+          u.cargo <= 0.05 ? 0 : Math.min(harvesterOreChunks.length, Math.max(1, Math.ceil(cargoRatio * harvesterOreChunks.length)));
+        const fracStep = cargoRatio * harvesterOreChunks.length;
+
+        for (let ci = 0; ci < harvesterOreChunks.length; ci++) {
+          const chunk = harvesterOreChunks[ci];
+          const shouldShow = ci < visibleCount;
+          chunk.visible = shouldShow;
+          if (shouldShow) {
+            const basePos = chunk.userData.basePos as THREE.Vector3 | undefined;
+            const baseScale = chunk.userData.baseScale as THREE.Vector3 | undefined;
+            const fillScale =
+              ci === visibleCount - 1 ? THREE.MathUtils.clamp(fracStep - ci, 0.35, 1.0) : 1.0;
+            if (baseScale) {
+              chunk.scale.set(
+                baseScale.x * fillScale,
+                baseScale.y * fillScale,
+                baseScale.z * fillScale,
+              );
+            }
+            if (basePos) {
+              // Subtle realistic transport vibration/jostle strictly inside bed walls (zero clipping)
+              const jostleY = isMoving ? Math.sin(timeSec * 14.5 + ci * 1.7) * 0.009 : 0;
+              // Slide slightly toward rear tailgate while dump bed is tilted for unloading
+              const dumpSlideZ = isUnloading ? -(u.unloadProgress ?? 0) * 0.09 : 0;
+              chunk.position.set(basePos.x, basePos.y + jostleY, Math.max(-0.2, basePos.z + dumpSlideZ));
+            }
+          }
+        }
+
+        // 2. Heavy-load Suspension Squat during Transport
+        const hChassis = vis.model.userData.harvesterChassisGroup as THREE.Group | undefined;
+        if (hChassis) {
+          const targetSquat = -cargoRatio * 0.048 + (isMoving ? Math.sin(timeSec * 13) * 0.006 : 0);
+          hChassis.position.y = THREE.MathUtils.damp(hChassis.position.y, targetSquat, 9, dt);
+        }
+
+        // 3. Articulated Hydraulic Dump Bed Tilt & Rear Tailgate Opening during UNLOADING
+        const hopperPivot = vis.model.userData.harvesterHopperPivot as THREE.Group | undefined;
+        if (hopperPivot) {
+          const targetTilt = isUnloading ? -0.56 : 0;
+          hopperPivot.rotation.x = THREE.MathUtils.damp(hopperPivot.rotation.x, targetTilt, 6.5, dt);
+        }
+        const tailgatePivot = vis.model.userData.harvesterTailgatePivot as THREE.Group | undefined;
+        if (tailgatePivot) {
+          const targetGate = isUnloading ? 0.68 : 0;
+          tailgatePivot.rotation.x = THREE.MathUtils.damp(tailgatePivot.rotation.x, targetGate, 8.0, dt);
+        }
+
+        // 4. Articulated Front Hydraulic Scoop Arms during LOADING
+        const scoopArms = vis.model.userData.harvesterScoopArms as THREE.Object3D[] | undefined;
+        if (scoopArms) {
+          for (let ai = 0; ai < scoopArms.length; ai++) {
+            const targetDip = isLoading
+              ? 0.24 + Math.sin(timeSec * 6.8 + ai * 1.1) * 0.22
+              : 0;
+            scoopArms[ai].rotation.x = THREE.MathUtils.damp(scoopArms[ai].rotation.x, targetDip, 10, dt);
+          }
+        }
+
+        // 5. Side Hopper Cargo Status LED & Ore Pouring / Mining Particle VFX
+        const cargoLedMat = vis.model.userData.harvesterCargoLedMat as THREE.MeshStandardMaterial | undefined;
+        if (cargoLedMat) {
+          if (u.cargo <= 0.05) {
+            cargoLedMat.emissiveIntensity = 0.02;
+          } else if (isUnloading) {
+            cargoLedMat.emissive.setHex(0xf59e0b);
+            cargoLedMat.emissiveIntensity = 0.45 + Math.sin(timeSec * 10) * 0.15;
+          } else if (cargoRatio >= 0.92) {
+            cargoLedMat.emissive.setHex(0x34d399);
+            cargoLedMat.emissiveIntensity = 0.48;
+          } else {
+            cargoLedMat.emissive.setHex(0x10b981);
+            cargoLedMat.emissiveIntensity = 0.16 + cargoRatio * 0.26;
+          }
+        }
+
+        if (isUnloading && u.cargo > 0.1 && Math.random() < dt * 11) {
+          const backX = worldX - Math.sin(vis.currentYaw) * 0.56;
+          const backZ = worldZ - Math.cos(vis.currentYaw) * 0.56;
+          this.vfx.emitParticles(backX, 0.42, backZ, 2, 0x34d399, 1.35, -5.8, 0.45, 0.14);
+        } else if (isLoading && Math.random() < dt * 5.5) {
+          const frontX = worldX + Math.sin(vis.currentYaw) * 0.62;
+          const frontZ = worldZ + Math.cos(vis.currentYaw) * 0.62;
+          this.vfx.emitParticles(frontX, 0.22, frontZ, 1, 0x2dd4bf, 1.1, -3.5, 0.35, 0.11);
+        }
+      }
+
+      animateUltraUnitRig(vis.model, {
+        dt,
+        timeSec,
+        speed: speedNow,
+        isMoving,
+        isInCombat,
+        recoil: vis.recoil,
+        turnRate: yawDelta,
+        isSelected: u.selected,
+        lodDetail,
+        emissiveScale: this.settings.unitEmissiveScale ?? 0.85,
+      });
+
+      // Niagara Plasma Engine Exhaust Trails for moving aircraft, hover vehicles, walkers & experimental titans
+      if (
+        isMoving &&
+        lodDetail !== 'far' &&
+        (tpl.isAircraft ||
+          tpl.isHover ||
+          tpl.category === UnitCategory.Experimental ||
+          tpl.category === UnitCategory.Walker)
+      ) {
+        vis.engineTrailAccum += dt;
+        const trailInterval = tpl.isAircraft ? 0.075 : tpl.isHover ? 0.12 : 0.18;
+        if (vis.engineTrailAccum >= trailInterval) {
+          vis.engineTrailAccum = 0;
+          const rig = vis.model.userData.ultraRig as UltraRigRuntime | undefined;
+          const trailColor = rig
+            ? FACTION_ULTRA_STYLES[rig.factionId].accentGlowHex
+            : this.sim.getTeamInfo(u.team).colorNum;
+          const backOff = Math.max(0.32, tpl.radius * 0.92);
+          const tx = worldX - Math.sin(vis.currentYaw) * backOff;
+          const tz = worldZ - Math.cos(vis.currentYaw) * backOff;
+          const ty = tpl.isAircraft ? 1.55 : tpl.isHover ? 0.36 + hoverBob : 0.44;
+          this.vfx.emitParticles(
+            tx,
+            ty,
+            tz,
+            tpl.isAircraft ? 2 : 1,
+            trailColor,
+            tpl.isAircraft ? 1.4 : 0.85,
+            0.35,
+            tpl.isAircraft ? 0.32 : 0.24,
+            tpl.isAircraft ? 0.28 : 0.2,
+          );
+        }
+      }
+
       if (tpl.canCloak) {
         const isCloaked = u.attackCooldownRemaining <= 0.15;
         const cloakMaterials = vis.model.userData.cloakMaterials as THREE.Material[] | undefined;
@@ -4439,32 +5088,50 @@ export class NeonBattlefield3D {
       }
 
       // Crisp 3D Unit Selection Reticle (Ring + 4 Tactical Corner Brackets)
-      vis.selectRing.visible = u.selected;
-      vis.selectBrackets.visible = u.selected;
-      if (u.selected) {
+      const isInspectedEnemy = u.id === inspectedEnemyUnitId;
+      const isHoveredUnit = this.hoveredUnitId === u.id;
+      vis.selectRing.visible = u.selected || isInspectedEnemy;
+      vis.selectBrackets.visible = u.selected || isInspectedEnemy;
+      if (u.selected || isInspectedEnemy) {
         const selPulse = 1 + Math.sin(timeSec * 5.2) * 0.045;
         vis.selectBrackets.scale.set(selPulse, 1, selPulse);
       }
 
-      const hpRatio = Math.max(0, Math.min(1, u.hp / u.maxHp));
+      const hpRatio = Math.max(0, Math.min(1, u.hp / Math.max(1, u.maxHp)));
       const shieldRatio = u.maxShield > 0 ? Math.max(0, Math.min(1, u.shield / u.maxShield)) : 0;
+      stepHealthBarAnimState(vis.hpAnim, hpRatio, shieldRatio, dt);
+
       const showHp =
         this.settings.alwaysShowHpBars ||
         u.selected ||
-        hpRatio < 0.99 ||
-        (u.maxShield > 0 && shieldRatio < 0.99) ||
+        isHoveredUnit ||
+        isInspectedEnemy ||
+        vis.hpAnim.recentDamageTimer > 0 ||
         u.isRepairing;
-      vis.hpBarBg.visible = showHp;
-      vis.shieldBarFill.visible = showHp && u.maxShield > 0 && shieldRatio > 0.01;
       if (showHp) {
-        vis.hpBarBg.quaternion.copy(this.camera.quaternion);
-        vis.hpBarFill.scale.x = Math.max(0.01, hpRatio);
-        (vis.hpBarFill.material as THREE.MeshBasicMaterial).color.setHex(
-          hpRatio > 0.5 ? 0xff1628 : hpRatio > 0.25 ? 0xe51224 : 0xc20818,
+        const sizing = getUnitHealthBarSizing(u.classId);
+        const barWorldY = (tpl.isAircraft ? 2.44 : 1.32) + hoverBob;
+        this.healthBarSystem.submit(
+          {
+            x: worldX,
+            y: barWorldY,
+            z: worldZ,
+            width: sizing.width,
+            height: sizing.height,
+            hpRatio,
+            trailHpRatio: vis.hpAnim.displayHp,
+            shieldRatio,
+            trailShieldRatio: vis.hpAnim.displayShield,
+            hasShield: u.maxShield > 0,
+            damageFlash: vis.hpAnim.damageFlash,
+            segments: sizing.segments,
+            affiliation: this.resolveTeamAffiliation(u.team),
+            factionId: u.factionId,
+            isHighlighted: u.selected || isHoveredUnit || isInspectedEnemy,
+          },
+          this.camera.quaternion,
+          barResScale,
         );
-        if (vis.shieldBarFill.visible) {
-          vis.shieldBarFill.scale.x = Math.max(0.01, shieldRatio);
-        }
       }
 
       // Progressive Unit Burning Fire System (Stage 1 Light -> Stage 2 Moderate -> Stage 3 Heavy -> Stage 4 Critical Inferno)
@@ -4578,6 +5245,9 @@ export class NeonBattlefield3D {
         this.unitVisuals.delete(id);
       }
     }
+
+    // Finalize single-draw-call Instanced Health Bar GPU buffers
+    this.healthBarSystem.endFrame();
   }
 
   // ==================== DAY / NIGHT LIGHTING RIG ====================
@@ -4606,9 +5276,17 @@ export class NeonBattlefield3D {
     }
 
     (this.scene.background as THREE.Color).copy(this.colorTmpA);
+    const fogUserDensity = this.settings.atmosphericFogDensity ?? 1.0;
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.copy(this.colorTmpA);
-      this.scene.fog.density = 0.0052 + weatherCfg.fogDensityBoost * wInt;
+      this.scene.fog.density = (0.0052 + weatherCfg.fogDensityBoost * wInt) * fogUserDensity;
+    }
+    if (this.fogShaderMat) {
+      this.fogShaderMat.uniforms.uTime.value = performance.now() * 0.001;
+      this.fogShaderMat.uniforms.uFogDensity.value = fogUserDensity;
+      (this.fogShaderMat.uniforms.uFogTint.value as THREE.Color)
+        .copy(this.colorTmpA)
+        .multiplyScalar(0.55);
     }
 
     // Raking Tiberian Sun / Ion-Moon arc across sky with camera-tracking orthographic shadow frustum
@@ -4634,9 +5312,26 @@ export class NeonBattlefield3D {
     this.rimLight.color.copy(this.colorTmpA).lerp(this.colorTmpB, d);
     this.rimLight.intensity = (0.36 + d * 0.24) * stormDim;
 
-    // Overcast atmospheric hemisphere ambient fill
-    this.hemiLight.intensity = (0.34 + d * 0.68) * stormDim + flash * 1.05;
-    this.scene.environmentIntensity = (0.42 + d * 0.34) * stormDim;
+    // Overcast atmospheric hemisphere ambient fill + scalable PBR IBL intensity
+    const scalEnv = resolveWorldScalabilityProfile(this.settings, this.isSoftwareGl);
+    this.hemiLight.intensity = (0.36 + d * 0.72) * stormDim + flash * 1.05;
+    this.scene.environmentIntensity = (0.56 + d * 0.36) * stormDim * scalEnv.envIntensityBoost;
+
+    // Volumetric Atmospheric Scattering & Sun-Shaft Haze Layer
+    const hazeColor =
+      wInt > 0.08 && weather.type !== WeatherType.Clear
+        ? weatherCfg.accentHex
+        : d > 0.45
+          ? biome.fogDayHex
+          : biome.neonPrimaryHex;
+    this.atmosphereRig?.update(
+      this.camX,
+      this.camZ,
+      hazeColor,
+      d,
+      wInt,
+      this.settings.volumetricAtmosphereEnabled && !this.isSoftwareGl,
+    );
 
     // Dynamic ambient glow point light hovering above focused zone (tints to weather accent during storms)
     this.focusNeonLight.position.set(this.camX, 8.5, this.camZ);
@@ -4700,7 +5395,7 @@ export class NeonBattlefield3D {
     this.applyCameraTransform();
 
     this.viewportEmitAccum += dt;
-    if (this.viewportEmitAccum >= 0.08) {
+    if (this.viewportEmitAccum >= 0.12) {
       this.viewportEmitAccum = 0;
       this.emitViewport();
     }
@@ -4772,7 +5467,8 @@ export class NeonBattlefield3D {
   }
 
   private updatePlacementAndReticle(hoveredTile: TileCoord | null): void {
-    const targetingActive = this.superweaponMode || this.abilityTargetId !== null;
+    const targetingActive =
+      this.superweaponMode || this.radarTargetMode || this.abilityTargetId !== null;
     if (targetingActive && hoveredTile) {
       let targetRadius = 6.2;
       let targetColor = 0xff5a1f;
@@ -4781,6 +5477,9 @@ export class NeonBattlefield3D {
         const nukeSpec = FACTION_NUCLEAR_WEAPONS[facId];
         targetRadius = nukeSpec.blastRadius;
         targetColor = nukeSpec.accentColorNum;
+      } else if (this.radarTargetMode) {
+        targetRadius = 18;
+        targetColor = 0x34d399;
       } else if (this.abilityTargetId) {
         const abSpec = TACTICAL_ABILITY_MAP[this.abilityTargetId];
         if (abSpec) {
@@ -5087,6 +5786,8 @@ export class NeonBattlefield3D {
 
   private readonly handlePointerLeave = () => {
     this.pointerInside = false;
+    this.hoveredUnitId = null;
+    this.hoveredBuildingId = null;
   };
 
   private readonly handleWheel = (e: WheelEvent) => {
@@ -5199,11 +5900,25 @@ export class NeonBattlefield3D {
 
     if (e.button !== 0) return;
 
-    // Left click in Nuclear Weapon Targeting Mode
+    // Left click in Nuclear Weapon Targeting Mode (triggers confirmation modal when wired)
     if (this.superweaponMode && tile) {
-      if (this.sim.fireSuperweapon(tile, PLAYER_TEAM)) {
+      if (this.onSuperweaponTargetPicked) {
+        this.setSuperweaponMode(false);
+        this.onSuperweaponTargetPicked(tile);
+      } else if (this.sim.fireSuperweapon(tile, PLAYER_TEAM)) {
         this.setSuperweaponMode(false);
         this.onSuperweaponFired?.();
+      }
+      return;
+    }
+
+    // Left click in Tactical Radar Targeting Mode
+    if (this.radarTargetMode && tile) {
+      if (this.sim.activateTacticalRadar(tile, PLAYER_TEAM)) {
+        this.spawnOrderPulseFx(tile.col + 0.5, tile.row + 0.5, 0x34d399);
+        this.setRadarTargetMode(false);
+      } else {
+        this.sound.playInvalid();
       }
       return;
     }
@@ -5396,6 +6111,31 @@ export class NeonBattlefield3D {
 
     const tile = this.screenToTile(e.clientX, e.clientY);
     this.sim.setHoveredTile(tile);
+    if (tile) {
+      const hoverUnit = this.findUnitNearWorld(this.hitVec.x, this.hitVec.z);
+      if (hoverUnit) {
+        this.hoveredUnitId = hoverUnit.id;
+        this.hoveredBuildingId = null;
+      } else {
+        this.hoveredUnitId = null;
+        const hoverBld = this.findBuildingAtTile(tile.col, tile.row);
+        if (
+          hoverBld &&
+          (hoverBld.team === PLAYER_TEAM ||
+            this.sim.isTileExploredByPlayer(
+              Math.floor(hoverBld.col + hoverBld.widthTiles * 0.5),
+              Math.floor(hoverBld.row + hoverBld.heightTiles * 0.5),
+            ))
+        ) {
+          this.hoveredBuildingId = hoverBld.id;
+        } else {
+          this.hoveredBuildingId = null;
+        }
+      }
+    } else {
+      this.hoveredUnitId = null;
+      this.hoveredBuildingId = null;
+    }
     this.updatePlacementAndReticle(tile);
   };
 
@@ -5556,6 +6296,20 @@ export class NeonBattlefield3D {
         return;
       }
 
+      // 4) No friendly units selected -> tap enemy unit/building to inspect enemy profile & status
+      const tappedEnemyUnit = this.findUnitNearWorld(this.hitVec.x, this.hitVec.z, 'enemy');
+      if (tappedEnemyUnit) {
+        this.sim.inspectEnemyUnit(tappedEnemyUnit.id);
+        this.sound.playSelect();
+        return;
+      }
+      const tappedEnemyBld = this.findBuildingAtTile(tile.col, tile.row, 'enemy');
+      if (tappedEnemyBld && this.sim.isTileExploredByPlayer(tile.col, tile.row)) {
+        this.sim.inspectEnemyBuilding(tappedEnemyBld.id);
+        this.sound.playSelect();
+        return;
+      }
+
       this.sim.clearSelection();
       return;
     }
@@ -5653,6 +6407,20 @@ export class NeonBattlefield3D {
       return;
     }
 
+    // Left-click enemy unit or explored enemy building -> inspect hostile profile & live status
+    const enemyUnit = this.findUnitNearWorld(this.hitVec.x, this.hitVec.z, 'enemy');
+    if (enemyUnit) {
+      this.sim.inspectEnemyUnit(enemyUnit.id);
+      this.sound.playSelect();
+      return;
+    }
+    const enemyBuilding = this.findBuildingAtTile(tile.col, tile.row, 'enemy');
+    if (enemyBuilding && this.sim.isTileExploredByPlayer(tile.col, tile.row)) {
+      this.sim.inspectEnemyBuilding(enemyBuilding.id);
+      this.sound.playSelect();
+      return;
+    }
+
     if (!e.shiftKey) {
       this.sim.clearSelection();
     }
@@ -5743,10 +6511,14 @@ export class NeonBattlefield3D {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
     if (this.composer) {
+      this.composer.setPixelRatio(this.renderer.getPixelRatio());
       this.composer.setSize(width, height);
     }
     if (this.bloomPass) {
-      this.bloomPass.setSize(width, height);
+      this.bloomPass.setSize(
+        Math.max(1, Math.floor(width * 0.5)),
+        Math.max(1, Math.floor(height * 0.5)),
+      );
     }
     this.emitViewport(true);
   }
@@ -5793,16 +6565,58 @@ export class NeonBattlefield3D {
       const dt = Math.min(0.08, Math.max(0.001, (nowMs - this.lastTimeMs) / 1000));
       this.lastTimeMs = nowMs;
 
-      if (!document.hidden && !this.contextLost) {
+      if (!document.hidden && !this.contextLost && !this.renderPaused) {
         const simDt = dt * this.settings.gameSpeed;
         this.sim.step(simDt);
         this.updateCameraAndControls(dt);
-        this.updateDayNightLighting();
+        this.dayNightUpdateAccum += dt;
+        if (this.dayNightUpdateAccum >= 0.2) {
+          this.dayNightUpdateAccum = 0;
+          this.updateDayNightLighting();
+        }
         this.updateWeatherParticles(dt);
         this.updateFogTexture();
         this.syncEntities(dt);
         this.updateFx(dt);
-        this.vfx.update(dt, this.camera);
+        const weatherState = this.sim.getWeatherState();
+        const weatherCfg = WEATHER_CONFIGS[weatherState.type];
+        const wind = computeWindVector(nowMs * 0.001, weatherCfg.windMultiplier);
+        const dayNightState = this.sim.getDayNightState();
+        const activeBiome = BIOMES[this.sim.getMap().biomeId];
+
+        // Smooth physical terrain wetness & rain puddle accumulation / evaporation
+        const targetWet = weatherCfg.targetWetness * weatherState.intensity;
+        const wetRate = targetWet > this.worldWetness ? 0.16 : 0.055;
+        this.worldWetness = THREE.MathUtils.clamp(
+          this.worldWetness + (targetWet - this.worldWetness) * Math.min(1, dt * wetRate),
+          0,
+          1,
+        );
+
+        // Update shared world shader uniforms (wet terrain puddles, water ripples, wind foliage)
+        worldEnvUniforms.uTime.value = nowMs * 0.001;
+        worldEnvUniforms.uWind.value.set(wind.x, wind.z);
+        worldEnvUniforms.uWetness.value = this.worldWetness;
+        worldEnvUniforms.uDaylight.value = dayNightState.daylightFactor;
+        worldEnvUniforms.uStormIntensity.value = weatherState.intensity;
+        worldEnvUniforms.uSunDir.value
+          .copy(this.sunLight.position)
+          .sub(this.sunLight.target.position)
+          .normalize();
+
+        // Update procedural biome & weather environmental audio at 4 Hz (instead of 60 Hz)
+        this.ambienceUpdateAccum += dt;
+        if (this.ambienceUpdateAccum >= 0.25) {
+          this.ambienceUpdateAccum = 0;
+          this.sound.updateEnvironmentAmbience(
+            activeBiome.surfaceType,
+            weatherState.type,
+            weatherState.intensity,
+            dayNightState.daylightFactor,
+          );
+        }
+
+        this.vfx.update(dt, this.camera, wind.x, wind.z, mpcUniforms.uDaylight.value);
 
         // Animated river shimmer, flowing GLSL molten lava + rising volcanic embers/smoke + flickering PointLights
         if (this.riverWaterMat) {
@@ -5888,6 +6702,10 @@ export class NeonBattlefield3D {
     this.unitVisuals.clear();
     this.activeFx = [];
 
+    this.sound.stopEnvironmentAmbience();
+    this.vehicleTracks?.dispose();
+    this.atmosphereRig?.dispose();
+    this.healthBarSystem?.dispose();
     this.vfx?.dispose();
     this.composer?.dispose();
     this.tileColorTexture?.dispose();

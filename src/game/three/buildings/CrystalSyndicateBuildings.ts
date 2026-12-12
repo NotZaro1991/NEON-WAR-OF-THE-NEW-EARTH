@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 import { BuildingTypeId } from '../../data/buildingTemplates';
+import { FactionId } from '../../data/factions';
+import { buildAdvancedMineralRefinery } from './AdvancedRefineryBuilder';
+import { buildFactionNuclearPowerPlant } from './AdvancedPowerPlantBuilder';
 import {
   BuildingBuildContext,
   buildFactionFortifiedWallAndGate,
@@ -79,68 +82,15 @@ export function buildCrystalSyndicateBuilding(
       break;
     }
 
-    // 2. POWER REACTOR — Classical Circular Imperial Colonnade Shrine + Golden Astrolabe
+    // 2. CELESTIAL ZERO REACTOR — Floating Quantum Core & Golden-Cyan Energy Rings (Tier I-III)
     case BuildingTypeId.PowerReactor: {
-      addFactionPlinth(1.9, 1.9, neonGreen);
-      // Circular stepped temple floor
-      addMesh(new THREE.CylinderGeometry(0.82, 0.88, 0.16, 16), archConcrete, 0, 0.32, 0);
-      // 8 Fluted Classical Sandstone-and-Gold Columns in a circular peristyle
-      for (let i = 0; i < 8; i++) {
-        const a = (i * Math.PI) / 4;
-        addImperialColumn(Math.cos(a) * 0.68, 0.38, Math.sin(a) * 0.68, 0.72, 0.062);
-      }
-      // Circular gilded temple entablature crown ring
-      addMesh(new THREE.TorusGeometry(0.68, 0.085, 8, 24), brushedTitanium, 0, 1.22, 0).rotation.x = Math.PI / 2;
-      addMesh(new THREE.SphereGeometry(0.52, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.48), domeGlass, 0, 1.22, 0);
-
-      // Levitating radiant emerald crystal spire + golden astrolabe rings
-      const orb = addMesh(new THREE.OctahedronGeometry(0.28, 0), neonGreen, 0, 1.04, 0, group, false);
-      const turbineGroup = new THREE.Group();
-      turbineGroup.position.set(0, 1.04, 0);
-      const r1 = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.036, 8, 24), brushedTitanium);
-      r1.rotation.x = Math.PI * 0.3;
-      turbineGroup.add(r1);
-      group.add(turbineGroup);
-      const counterRingGroup = new THREE.Group();
-      counterRingGroup.position.set(0, 1.56, 0);
-      const r2 = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.028, 8, 22), neonAmber);
-      r2.rotation.x = Math.PI / 2;
-      counterRingGroup.add(r2);
-      group.add(counterRingGroup);
-
-      group.userData.bobPart = orb;
-      group.userData.bobBaseY = 1.04;
-      group.userData.bobAmp = 0.08;
-      group.userData.spinPart = turbineGroup;
-      group.userData.counterSpinPart = counterRingGroup;
-      group.userData.emitSteam = true;
-      addVolumetricBeam(0.24, 0.12, 2.0, 2.2, pal.neonPrimary, 0.32);
+      buildFactionNuclearPowerPlant(FactionId.CrystalSyndicate, ctx);
       break;
     }
 
-    // 3. CRYSTAL REFINERY — Monumental Egyptian Twin-Pylon Treasury + Emerald Extraction Obelisk
+    // 3. ADVANCED MINERAL REFINERY — Imperial Emerald Refinery Foundry (3-Tier Expandable)
     case BuildingTypeId.CrystalRefinery: {
-      addFactionPlinth(1.92, 1.92, neonGreen);
-      addMesh(new THREE.BoxGeometry(1.52, 0.06, 0.78), apronDeck, 0, 0.27, 0.44);
-      // Twin massive sloping sandstone Egyptian temple pylons at rear
-      for (const sx of [-0.52, 0.52]) {
-        addMesh(createTrapezoidBastionGeo(0.62, 0.44, 1.08, 0.72), archConcrete, sx, 0.25, -0.34);
-        addMesh(new THREE.BoxGeometry(0.5, 0.09, 0.78), brushedTitanium, sx, 1.34, -0.34);
-        addMesh(new THREE.ConeGeometry(0.2, 0.28, 4), brushedTitanium, sx, 1.52, -0.34).rotation.y = Math.PI / 4;
-      }
-      // Gilded bridge lintel spanning the twin temple pylons
-      addMesh(new THREE.BoxGeometry(1.38, 0.22, 0.44), darkConcrete, 0, 1.06, -0.34);
-      addMesh(new THREE.TorusGeometry(0.24, 0.042, 8, 20), brushedTitanium, 0, 1.28, -0.14);
-      // Reciprocating gilded crystal-refining obelisk over harvester basin
-      const crusher = new THREE.Group();
-      crusher.position.set(0, 0.78, 0.38);
-      addMesh(new THREE.CylinderGeometry(0.14, 0.22, 0.44, 4), brushedTitanium, 0, 0.06, 0, crusher).rotation.y = Math.PI / 4;
-      addMesh(new THREE.OctahedronGeometry(0.18, 0), neonGreen, 0, -0.16, 0, crusher, false);
-      group.add(crusher);
-      group.userData.bobPart = crusher;
-      group.userData.bobBaseY = 0.78;
-      group.userData.bobAmp = 0.12;
-      group.userData.emitSteam = true;
+      buildAdvancedMineralRefinery(FactionId.CrystalSyndicate, ctx);
       break;
     }
 

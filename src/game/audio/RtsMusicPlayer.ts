@@ -1,9 +1,9 @@
 /**
- * 20-Track Shuffled War Soundtrack Engine + Live War Track Generator (Web Audio API)
+ * 20-Track Sequential War Soundtrack Engine + Live War Track Generator (Web Audio API)
  *
  * Features:
- * - 20 brand-new war-themed military/orchestral/industrial battle scores (WAR_SOUNDTRACK_20)
- * - Continuous Fisher-Yates shuffled random rotation (วนไปแบบสุ่มเพลง) with zero immediate repeats
+ * - 20 war-themed military/orchestral/industrial battle scores (WAR_SOUNDTRACK_20)
+ * - Clean sequential playlist rotation (เล่นเรียงลำดับต่อเนื่อง ไม่สุ่มเพลง)
  * - Procedural War Track Generator ("เจนเพลงสงครามใหม่") that composes fresh high-impact
  *   war tracks on demand with war drums, timpani, heavy brass horns, and aggressive synth riffs
  * - Clean subscriber hooks so the Pre-Game Menu and Battle HUD can display & control the war score
@@ -45,7 +45,6 @@ export interface MusicPlayerState {
   currentTrack: RtsTrackDefinition;
   currentIndex: number;
   playlistCount: number;
-  shufflePosition: number;
   isRunning: boolean;
   musicMuted: boolean;
 }
@@ -272,26 +271,9 @@ function midiToHz(midi: number): number {
   return 440 * Math.pow(2, (midi - 69) / 12);
 }
 
-function createShuffledOrder(length: number, avoidFirstIndex?: number): number[] {
-  const arr = Array.from({ length }, (_, i) => i);
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    const tmp = arr[i];
-    arr[i] = arr[j];
-    arr[j] = tmp;
-  }
-  if (avoidFirstIndex !== undefined && arr.length > 1 && arr[0] === avoidFirstIndex) {
-    const swapIdx = 1 + Math.floor(Math.random() * (arr.length - 1));
-    const tmp = arr[0];
-    arr[0] = arr[swapIdx];
-    arr[swapIdx] = tmp;
-  }
-  return arr;
-}
-
 /**
- * 20-Track Shuffled War Soundtrack Player + Dynamic War Track Synthesizer.
- * Plays all 20 war tracks in continuous random Fisher-Yates order (วนไปแบบสุ่มเพลง)
+ * 20-Track Sequential War Soundtrack Player + Dynamic War Track Synthesizer.
+ * Plays all 20 war tracks in steady sequential order (เล่นเรียงลำดับต่อเนื่อง)
  * and allows generating new custom war tracks live at any time.
  */
 export class RtsMusicPlayer {
@@ -302,20 +284,19 @@ export class RtsMusicPlayer {
   private schedulerId: number | null = null;
 
   private playlist: RtsTrackDefinition[] = [...WAR_SOUNDTRACK_20];
-  private shuffleOrder: number[] = createShuffledOrder(WAR_SOUNDTRACK_20.length);
-  private shufflePos = 0;
   private trackIndex = 0;
   private barIndex = 0;
   private stepInBar = 0;
   private nextStepTime = 0;
-  private baseMusicGain = 0.28;
-  private musicVolume = 0.72;
+  private baseMusicGain = 0.24;
+  private musicVolume = 0.65;
   private musicMuted = false;
+  private voiceDucked = false;
   private generatedCounter = 0;
   private listeners = new Set<MusicListener>();
 
   constructor() {
-    this.trackIndex = this.shuffleOrder[0] ?? 0;
+    this.trackIndex = 0;
   }
 
   subscribe(listener: MusicListener): () => void {
@@ -336,7 +317,6 @@ export class RtsMusicPlayer {
       currentTrack: this.getCurrentTrack(),
       currentIndex: this.trackIndex,
       playlistCount: this.playlist.length,
-      shufflePosition: this.shufflePos + 1,
       isRunning: this.running,
       musicMuted: this.musicMuted,
     };
@@ -346,32 +326,43 @@ export class RtsMusicPlayer {
     return this.musicMuted;
   }
 
+  private getEffectiveMusicGain(): number {
+    if (this.musicMuted) return 0.0001;
+    const duckFactor = this.voiceDucked ? 0.32 : 1.0;
+    return Math.max(0.0001, this.baseMusicGain * this.musicVolume * duckFactor);
+  }
+
+  private applyMusicBusGain(timeConstant = 0.06): void {
+    if (this.musicBus && this.ctx) {
+      const now = this.ctx.currentTime;
+      this.musicBus.gain.cancelScheduledValues(now);
+      this.musicBus.gain.setTargetAtTime(this.getEffectiveMusicGain(), now, timeConstant);
+    }
+  }
+
   setMusicVolume(volume: number): void {
     this.musicVolume = Math.max(0, Math.min(1, volume));
-    if (this.musicBus && this.ctx) {
-      this.musicBus.gain.cancelScheduledValues(this.ctx.currentTime);
-      this.musicBus.gain.setTargetAtTime(
-        this.musicMuted ? 0.0001 : Math.max(0.0001, this.baseMusicGain * this.musicVolume),
-        this.ctx.currentTime,
-        0.05,
-      );
-    }
+    this.applyMusicBusGain(0.05);
   }
 
   getMusicVolume(): number {
     return this.musicVolume;
   }
 
+  setVoiceDucking(ducked: boolean): void {
+    if (this.voiceDucked === ducked) return;
+    this.voiceDucked = ducked;
+    // Duck quickly when unit begins speaking Thai; swell back smoothly when speech ends
+    this.applyMusicBusGain(ducked ? 0.05 : 0.22);
+  }
+
+  isVoiceDucked(): boolean {
+    return this.voiceDucked;
+  }
+
   setMusicMuted(muted: boolean): void {
     this.musicMuted = muted;
-    if (this.musicBus && this.ctx) {
-      this.musicBus.gain.cancelScheduledValues(this.ctx.currentTime);
-      this.musicBus.gain.setTargetAtTime(
-        muted ? 0.0001 : Math.max(0.0001, this.baseMusicGain * this.musicVolume),
-        this.ctx.currentTime,
-        0.06,
-      );
-    }
+    this.applyMusicBusGain(0.06);
     this.emitState();
   }
 
@@ -396,25 +387,15 @@ export class RtsMusicPlayer {
     return this.playlist[this.trackIndex] ?? this.playlist[0];
   }
 
-  getShuffleOrder(): readonly number[] {
-    return this.shuffleOrder;
-  }
-
   isRunning(): boolean {
     return this.running;
   }
 
   /**
-   * Advances immediately to the next randomly shuffled war track (วนไปแบบสุ่มเพลง).
+   * Advances to the next sequential war track in the playlist.
    */
-  nextRandomTrack(): RtsTrackDefinition {
-    const prevIdx = this.trackIndex;
-    this.shufflePos++;
-    if (this.shufflePos >= this.shuffleOrder.length) {
-      this.shuffleOrder = createShuffledOrder(this.playlist.length, prevIdx);
-      this.shufflePos = 0;
-    }
-    this.trackIndex = this.shuffleOrder[this.shufflePos] ?? 0;
+  nextTrack(): RtsTrackDefinition {
+    this.trackIndex = (this.trackIndex + 1) % this.playlist.length;
     this.barIndex = 0;
     this.stepInBar = 0;
     this.emitState();
@@ -422,17 +403,13 @@ export class RtsMusicPlayer {
   }
 
   /**
-   * Jumps directly to a specific track index while keeping future tracks shuffled.
+   * Jumps directly to a specific track index.
    */
   selectTrack(index: number): RtsTrackDefinition {
     if (index < 0 || index >= this.playlist.length) {
       return this.getCurrentTrack();
     }
     this.trackIndex = index;
-    const foundPos = this.shuffleOrder.indexOf(index);
-    if (foundPos >= 0) {
-      this.shufflePos = foundPos;
-    }
     this.barIndex = 0;
     this.stepInBar = 0;
     this.emitState();
@@ -489,14 +466,6 @@ export class RtsMusicPlayer {
     );
 
     this.playlist.push(track);
-    this.shuffleOrder = createShuffledOrder(this.playlist.length, newIndex);
-    // Put the newly generated track at the current slot so it plays immediately
-    const idxInShuffle = this.shuffleOrder.indexOf(newIndex);
-    if (idxInShuffle >= 0) {
-      this.shuffleOrder.splice(idxInShuffle, 1);
-    }
-    this.shuffleOrder.unshift(newIndex);
-    this.shufflePos = 0;
     this.trackIndex = newIndex;
     this.barIndex = 0;
     this.stepInBar = 0;
@@ -512,7 +481,7 @@ export class RtsMusicPlayer {
       this.musicBus = ctx.createGain();
       this.musicBus.gain.setValueAtTime(0.0001, ctx.currentTime);
       this.musicBus.gain.linearRampToValueAtTime(
-        this.musicMuted ? 0.0001 : Math.max(0.0001, this.baseMusicGain * this.musicVolume),
+        this.getEffectiveMusicGain(),
         ctx.currentTime + 0.8,
       );
       this.musicBus.connect(destination);
@@ -570,8 +539,8 @@ export class RtsMusicPlayer {
           this.stepInBar = 0;
           this.barIndex++;
           if (this.barIndex >= track.barsPerTrack) {
-            // Seamlessly transition to next randomly shuffled war track
-            this.nextRandomTrack();
+            // Seamlessly transition to next sequential war track
+            this.nextTrack();
           }
         }
       }
@@ -813,7 +782,8 @@ export class RtsMusicPlayer {
     osc.frequency.setValueAtTime(142, time);
     osc.frequency.exponentialRampToValueAtTime(36, time + 0.14);
 
-    gain.gain.setValueAtTime(volume, time);
+    gain.gain.setValueAtTime(0.0001, time);
+    gain.gain.linearRampToValueAtTime(volume, time + 0.004);
     gain.gain.exponentialRampToValueAtTime(0.0001, time + 0.18);
 
     osc.connect(gain);
@@ -861,7 +831,8 @@ export class RtsMusicPlayer {
       filter.Q.value = metallic ? 2.5 : 1.3;
 
       const gain = ctx.createGain();
-      gain.gain.setValueAtTime(volume, time);
+      gain.gain.setValueAtTime(0.0001, time);
+      gain.gain.linearRampToValueAtTime(volume, time + 0.003);
       gain.gain.exponentialRampToValueAtTime(0.0001, time + 0.13);
 
       src.connect(filter);
@@ -876,7 +847,8 @@ export class RtsMusicPlayer {
     body.type = 'triangle';
     body.frequency.setValueAtTime(metallic ? 280 : 195, time);
     body.frequency.exponentialRampToValueAtTime(92, time + 0.075);
-    bodyGain.gain.setValueAtTime(volume * 0.58, time);
+    bodyGain.gain.setValueAtTime(0.0001, time);
+    bodyGain.gain.linearRampToValueAtTime(volume * 0.58, time + 0.003);
     bodyGain.gain.exponentialRampToValueAtTime(0.0001, time + 0.088);
     body.connect(bodyGain);
     bodyGain.connect(dest);
@@ -893,7 +865,8 @@ export class RtsMusicPlayer {
     filter.frequency.setValueAtTime(6800, time);
 
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(volume, time);
+    gain.gain.setValueAtTime(0.0001, time);
+    gain.gain.linearRampToValueAtTime(volume, time + 0.002);
     gain.gain.exponentialRampToValueAtTime(0.0001, time + 0.045);
 
     src.connect(filter);

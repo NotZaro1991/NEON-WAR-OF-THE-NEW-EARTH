@@ -2,9 +2,11 @@ import { BiomeId } from '../data/biomes';
 import { BuildingTypeId } from '../data/buildingTemplates';
 import { FactionId } from '../data/factions';
 import { MapSizeId } from '../data/mapPresets';
+import { UnitHonorComputedBonuses, UnitHonorStatusId } from '../data/militaryHonors';
 import { TechUpgradeId } from '../data/techUpgrades';
 import { UnitClassId, WeaponType } from '../data/unitTemplates';
 import { WeatherType } from '../data/weather';
+import { PowerGridState } from './PowerGridSubsystem';
 
 /**
  * Supports up to 16 teams (0 = Player Team 1, 1..15 = AI Teams 2..16).
@@ -13,6 +15,13 @@ export type TeamIndex = number;
 export const PLAYER_TEAM: TeamIndex = 0;
 
 export enum AiDifficulty {
+  Recruit = 'Recruit',
+  Soldier = 'Soldier',
+  Veteran = 'Veteran',
+  Commander = 'Commander',
+  General = 'General',
+  SupremeAI = 'SupremeAI',
+  // Legacy aliases preserved for backward compatibility with existing saves, campaigns & tests
   Standard = 'Standard',
   Hard = 'Hard',
   Brutal = 'Brutal',
@@ -144,6 +153,8 @@ export enum CoverLevel {
   HighGround = 'high_ground',
 }
 
+export type AllianceGroupId = 1 | 2 | 3 | 4 | 5;
+
 export interface MatchConfig {
   mapSizeId: MapSizeId;
   biomeId: BiomeId;
@@ -152,6 +163,12 @@ export interface MatchConfig {
   playerFactionId: FactionId;
   /** Optional index into TEAM_PALETTE for the player's chosen team color (defaults to 0) */
   playerTeamColorIndex?: number;
+  /** Optional per-team Alliance Group (1..5); teams sharing the same number fight as allies */
+  teamAlliances?: AllianceGroupId[];
+  /** Optional per-team explicit FactionId overrides configured in War Room / Skirmish */
+  teamFactions?: FactionId[];
+  /** Optional per-team explicit TEAM_PALETTE color indices configured in War Room */
+  teamColorIndices?: number[];
   /** 'random' rotates/randomizes AI factions across all 4 factions, or picks a fixed faction */
   aiFactionMode: 'random' | FactionId;
   difficulty: AiDifficulty;
@@ -166,6 +183,8 @@ export interface TeamInfo {
   colorHex: string;
   colorNum: number;
   isPlayer: boolean;
+  /** Alliance side number (1..5) when configured; undefined in classic FFA */
+  allianceGroup?: AllianceGroupId;
   alive: boolean;
   unitCount: number;
   buildingCount: number;
@@ -234,6 +253,12 @@ export interface UnitState {
   cargo: number;
   harvestTarget: TileCoord | null;
   homeRefineryId: string | null;
+  /** True while harvester is tipping its hydraulic dump bed and pouring 3D ore at a refinery */
+  isUnloading?: boolean;
+  /** 0..1 hydraulic dump bed unloading progress */
+  unloadProgress?: number;
+  /** True while harvester is actively scooping mineral ore at a crystal field */
+  isLoadingOre?: boolean;
   isRepairing: boolean;
   empDebuffRemaining: number;
   /** Hybrid Tactical Logistics & Battlefield Cover */
@@ -244,6 +269,14 @@ export interface UnitState {
   cover: CoverLevel;
   formation: FormationType;
   isResupplying: boolean;
+  /** Military Honors & Unit Medal Progression (capped <= 10% total stat boost) */
+  honorMedals?: string[];
+  honorStatuses?: UnitHonorStatusId[];
+  honorBonuses?: UnitHonorComputedBonuses;
+  survivalTimeSec?: number;
+  structuresDestroyed?: number;
+  defensiveKills?: number;
+  assists?: number;
 }
 
 export interface BuildingState {
@@ -290,7 +323,8 @@ export interface ActiveTacticalZone {
     | 'stealth_scan'
     | 'satellite_reveal'
     | 'ecm_jam'
-    | 'nuclear_fallout';
+    | 'nuclear_fallout'
+    | 'nucleus_overload';
   col: number;
   row: number;
   radius: number;
@@ -307,6 +341,18 @@ export interface TacticalAbilityStatus {
   cooldownTotal: number;
   canAfford: boolean;
   upgradeLevel: 1 | 2 | 3;
+}
+
+export interface TacticalSuperWeaponStatus {
+  id: 'nuclear' | 'nucleus' | 'radar';
+  state: 'ready' | 'cooldown' | 'insufficient_energy' | 'disabled';
+  cooldownRemaining: number;
+  cooldownTotal: number;
+  chargePct: number; // 0..1
+  creditCost: number;
+  quantumCoreCost: number;
+  activeRemaining: number;
+  reasonTh?: string;
 }
 
 export interface ProductionJob {
@@ -332,6 +378,7 @@ export interface TeamEconomy {
   energyProduced: number;
   energyConsumed: number;
   lowPower: boolean;
+  powerGrid?: PowerGridState;
   unitCount: number;
   unitCap: number;
 }
@@ -436,6 +483,8 @@ export interface SimulationSnapshot {
   buildings: BuildingState[];
   selectedUnitIds: string[];
   selectedBuildingId: string | null;
+  inspectedEnemyUnitId: string | null;
+  inspectedEnemyBuildingId: string | null;
   hoveredUnitId: string | null;
   hoveredBuildingId: string | null;
   hoveredTile: TileCoord | null;
@@ -447,6 +496,8 @@ export interface SimulationSnapshot {
   nuclearBuildingBuilt: boolean;
   nuclearCanAfford: boolean;
   tacticalAbilities: TacticalAbilityStatus[];
+  tacticalSuperWeapons: Record<'nuclear' | 'nucleus' | 'radar', TacticalSuperWeaponStatus>;
+  nucleusOverloadRemaining: number;
   activeZones: ActiveTacticalZone[];
   lastCommand: MoveCommandFeedback | null;
   fogVersion: number;
@@ -578,6 +629,31 @@ export type SimulationEvent =
       typeId: BuildingTypeId;
       level: 1 | 2 | 3;
       team: TeamIndex;
+      col: number;
+      row: number;
+    }
+  | {
+      type: 'building_destroyed';
+      buildingId: string;
+      typeId: BuildingTypeId;
+      team: TeamIndex;
+      killerTeam?: TeamIndex;
+      col: number;
+      row: number;
+      widthTiles: number;
+      heightTiles: number;
+      color: number;
+    }
+  | {
+      type: 'unit_medal_awarded';
+      unitId: string;
+      classId: UnitClassId;
+      team: TeamIndex;
+      factionId: FactionId;
+      medalId: string;
+      medalNameTh: string;
+      medalNameEn: string;
+      summaryTh: string;
       col: number;
       row: number;
     }

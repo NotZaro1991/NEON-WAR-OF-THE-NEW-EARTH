@@ -1,249 +1,504 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Music, Shield, Swords } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { SoundEngine } from '../game/audio/SoundEngine';
 import { BIOMES } from '../game/data/biomes';
 import { getCampaignMission } from '../game/data/campaignMissions';
-import {
-  FACTION_LOADING_ASSETS,
-  FACTION_LOADING_LIST,
-  MAIN_MENU_KEYART_SRC,
-  RTS_LOADING_TIPS_TH,
-} from '../game/data/factionLoadingAssets';
-import { FACTIONS } from '../game/data/factions';
 import { TEAM_PALETTE } from '../game/data/mapPresets';
-import { MatchConfig } from '../game/simulation/types';
+import {
+  type ActiveLoadingSession,
+  type LoadingIntelligenceTip,
+  type LoadingPipelineHooks,
+  type LoadingProgressSnapshot,
+  type ULoadingArtworkData,
+  ULoadingAudioManager,
+  loadingScreenSubsystem,
+  UE5_LOADING_ARCHITECTURE_SPEC,
+} from '../game/loading/CinematicLoadingSystem';
+import { GameModeId, MatchConfig } from '../game/simulation/types';
+import {
+  WBP_CommanderProfile,
+  WBP_FactionIdentity,
+  WBP_LoadingIntelligence,
+  WBP_LoadingProgress,
+  WBP_LoadingTransition,
+} from './loading/CinematicLoadingWidgets';
 
-interface MatchLoadingScreenProps {
+export interface MatchLoadingScreenProps {
   config: MatchConfig;
   currentTrackTitle: string;
+  sound?: SoundEngine | null;
+  muted?: boolean;
+  masterVolume?: number;
+  pipelineHooks?: LoadingPipelineHooks;
+  /** Target optional cinematic briefing duration (40–60s; defaults to 45s). Player can deploy immediately once Stage 10 validates readiness. */
+  briefingDurationSeconds?: number;
+  onToggleMute?: () => void;
+  onCancel?: () => void;
   onComplete: () => void;
 }
 
-const LOADING_PHASES_TH: ReadonlyArray<{ minPct: number; label: string }> = [
-  { minPct: 1, label: 'กำลังสร้างภูมิประเทศ 3D แม่น้ำ ลาวา และอารยธรรมต่างดาว...' },
-  { minPct: 24, label: 'กำลังติดตั้งฐานบัญชาการทั้ง 4 ฝ่าย และโครงข่ายพลังงาน...' },
-  { minPct: 50, label: 'กำลังโหลดโมเดลรถถัง ทหาร เครื่องบิน และระบบวิจัย 25 แบบ...' },
-  { minPct: 76, label: 'กำลังซิงค์ระบบเสียงปืน เลเซอร์ ระเบิด และเพลงสงคราม...' },
-  { minPct: 93, label: 'พร้อมรบ! กำลังเปิดห้องบัญชาการสมรภูมิ...' },
-];
-
-function getPhaseLabel(pct: number): string {
-  let label = LOADING_PHASES_TH[0].label;
-  for (const phase of LOADING_PHASES_TH) {
-    if (pct >= phase.minPct) {
-      label = phase.label;
-    }
-  }
-  return label;
+interface Particle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  alpha: number;
+  color: string;
 }
 
-export const MatchLoadingScreen: React.FC<MatchLoadingScreenProps> = ({
+/**
+ * ----------------------------------------------------------------------------
+ * WBP_CinematicLoadingScreen (exported also as MatchLoadingScreen)
+ * ----------------------------------------------------------------------------
+ * Full-screen 16:9 / ultrawide cinematic dynamic loading screen:
+ * - Strictly selects from the player's chosen faction's 4 original artworks
+ * - Never crosses faction boundaries or duplicates within the same session
+ * - Executes the genuine 11-stage asynchronous loading pipeline without
+ *   blocking the main thread or faking readiness
+ * - Provides Ken Burns camera drift, subtle cursor parallax, volumetric glow,
+ *   lightweight faction canvas particles, faction radio/ambience/voice audio,
+ *   missing-image fallback recovery, cancellation, and full resource cleanup
+ */
+export const WBP_CinematicLoadingScreen: React.FC<MatchLoadingScreenProps> = ({
   config,
   currentTrackTitle,
+  sound = null,
+  muted = false,
+  masterVolume = 0.85,
+  pipelineHooks,
+  briefingDurationSeconds = UE5_LOADING_ARCHITECTURE_SPEC.targetCinematicDurationSeconds.defaultBriefing,
+  onToggleMute,
+  onCancel,
   onComplete,
 }) => {
-  const [progress, setProgress] = useState(1);
+  const clampedBriefingSec = Math.max(40, Math.min(60, Math.round(briefingDurationSeconds)));
 
-  const playerAsset = FACTION_LOADING_ASSETS[config.playerFactionId];
+  // Singleton-guarded session creation (prevents duplicate loading screen instances)
+  const sessionRef = useRef<ActiveLoadingSession | null>(null);
+  if (!sessionRef.current) {
+    // Ensure any stale session is ended before opening a fresh match session
+    if (loadingScreenSubsystem.isActive()) {
+      loadingScreenSubsystem.endSession();
+    }
+    sessionRef.current = loadingScreenSubsystem.beginSession(config.playerFactionId, config).session;
+  }
+  const session = sessionRef.current;
+  const factionData = session.factionData;
+
+  const [activeArtwork, setActiveArtwork] = useState<ULoadingArtworkData>(session.initialArtwork);
+  const [artworkLoaded, setArtworkLoaded] = useState(false);
+  const [useGradientFallback, setUseGradientFallback] = useState(false);
+  const failedArtworkIdsRef = useRef<Set<string>>(new Set());
+
+  const [activeTip, setActiveTip] = useState<LoadingIntelligenceTip>(session.initialTip);
+  const [radioIdx, setRadioIdx] = useState(0);
+  const [progress, setProgress] = useState<LoadingProgressSnapshot>(() =>
+    session.progressSubsystem.getSnapshot(),
+  );
+  const [transitionPhase, setTransitionPhase] = useState<'entering' | 'active' | 'exiting'>('entering');
+  const [briefingRemaining, setBriefingRemaining] = useState<number>(clampedBriefingSec);
+  const [briefingPaused, setBriefingPaused] = useState(false);
+  const [kenBurnsActive, setKenBurnsActive] = useState(false);
+  const [parallaxOffset, setParallaxOffset] = useState({ x: 0, y: 0 });
+  const [localMuted, setLocalMuted] = useState(muted);
+
+  const effectiveMuted = onToggleMute ? muted : localMuted;
+
+  const audioManagerRef = useRef<ULoadingAudioManager | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const exitingRef = useRef(false);
+  const exitTimerRef = useRef<number | null>(null);
+
   const biome = BIOMES[config.biomeId];
   const mission = getCampaignMission(config.campaignMissionId);
   const rawColorIdx = config.playerTeamColorIndex ?? 0;
   const playerColor =
     TEAM_PALETTE[((rawColorIdx % TEAM_PALETTE.length) + TEAM_PALETTE.length) % TEAM_PALETTE.length];
 
-  const tipText = useMemo(() => {
-    const idx = Math.floor(Math.random() * RTS_LOADING_TIPS_TH.length);
-    return RTS_LOADING_TIPS_TH[idx];
+  const modeLabelTh = useMemo(() => {
+    if (mission) return `แคมเปญ ${mission.code}`;
+    if (config.gameMode === GameModeId.Skirmish) return 'สมรภูมิอิสระ';
+    return 'ห้องยุทธการ';
+  }, [config.gameMode, mission]);
+
+  const theaterTitleTh = mission ? mission.titleTh : `สมรภูมิ ${biome.nameTh}`;
+
+  const allianceSummaryTh = useMemo(() => {
+    const alliances = config.teamAlliances;
+    if (!alliances || alliances.length < 2) return 'อิสระทุกฝ่าย';
+    const playerGroup = alliances[0];
+    const allyCount = alliances.slice(1, config.teamCount).filter((g) => g === playerGroup).length;
+    if (allyCount > 0) {
+      return `พันธมิตรกลุ่ม ${playerGroup} (ร่วมรบ +${allyCount})`;
+    }
+    return `กลุ่มพันธมิตร ${playerGroup}`;
+  }, [config.teamAlliances, config.teamCount]);
+
+  // Trigger smooth fade-in and Ken Burns drift after initial frame
+  useEffect(() => {
+    const raf = window.requestAnimationFrame(() => {
+      setTransitionPhase('active');
+      setKenBurnsActive(true);
+    });
+    return () => window.cancelAnimationFrame(raf);
   }, []);
 
-  // Determine active opposing factions for this match
-  const activeFactions = useMemo(() => {
-    const others = FACTION_LOADING_LIST.filter((a) => a.factionId !== config.playerFactionId);
-    const totalSlots = Math.max(2, Math.min(4, config.teamCount));
-    return [playerAsset, ...others.slice(0, totalSlots - 1)];
-  }, [config.playerFactionId, config.teamCount, playerAsset]);
-
-  // Smooth RTS 1% -> 100% progress progression (~2.4 seconds total, realistic stepped bursts)
+  // Re-trigger subtle Ken Burns motion when artwork cycles within session
   useEffect(() => {
-    let pct = 1;
-    let finished = false;
-    let finishTimeout: number | null = null;
+    setKenBurnsActive(false);
+    const id = window.setTimeout(() => setKenBurnsActive(true), 40);
+    return () => window.clearTimeout(id);
+  }, [activeArtwork.artworkId]);
 
-    const timer = window.setInterval(() => {
-      if (finished) return;
-      const step = pct < 35 ? 3 + Math.random() * 4 : pct < 82 ? 2 + Math.random() * 4 : 3 + Math.random() * 3;
-      pct = Math.min(100, pct + step);
-      const rounded = Math.min(100, Math.max(1, Math.round(pct)));
-      setProgress(rounded);
-      if (rounded >= 100) {
-        finished = true;
-        window.clearInterval(timer);
-        finishTimeout = window.setTimeout(() => {
-          onComplete();
-        }, 280);
-      }
-    }, 65);
+  // Faction-specific loading audio manager with full disposal on unmount
+  useEffect(() => {
+    const manager = new ULoadingAudioManager();
+    audioManagerRef.current = manager;
+    manager.start(factionData.factionId, sound, {
+      muted: effectiveMuted,
+      masterVolume,
+      enableVoiceBriefing: true,
+    });
+    return () => {
+      manager.dispose();
+      audioManagerRef.current = null;
+    };
+    // Start once per loading session mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [factionData.factionId, sound]);
+
+  // Keep live audio volume/mute synchronized with user controls
+  useEffect(() => {
+    audioManagerRef.current?.setVolumeAndMute(effectiveMuted, masterVolume);
+  }, [effectiveMuted, masterVolume]);
+
+  // Execute the real 11-stage asynchronous loading pipeline (Stages 1..10)
+  useEffect(() => {
+    let alive = true;
+    const unsub = session.progressSubsystem.subscribe((snap) => {
+      if (alive) setProgress(snap);
+    });
+
+    const preloadActiveImage = (): Promise<void> =>
+      new Promise((resolve) => {
+        if (typeof Image === 'undefined') {
+          resolve();
+          return;
+        }
+        const img = new Image();
+        img.referrerPolicy = 'no-referrer';
+        const done = () => resolve();
+        img.onload = done;
+        img.onerror = done;
+        img.src = session.initialArtwork.src;
+        // Safety cap so slow network never stalls Stage 3 indefinitely
+        window.setTimeout(done, 1800);
+      });
+
+    void session.progressSubsystem.executeStagesOneThroughTen(
+      {
+        ...pipelineHooks,
+        onPreloadArtwork: async () => {
+          await preloadActiveImage();
+          await pipelineHooks?.onPreloadArtwork?.();
+        },
+      },
+      75,
+    );
 
     return () => {
-      window.clearInterval(timer);
-      if (finishTimeout !== null) window.clearTimeout(finishTimeout);
+      alive = false;
+      unsub();
+      if (exitTimerRef.current !== null) {
+        window.clearTimeout(exitTimerRef.current);
+        exitTimerRef.current = null;
+      }
+      loadingScreenSubsystem.endSession(session.sessionId);
     };
-  }, [onComplete]);
+    // Run pipeline once for this session instance
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session]);
+
+  // Rotate tactical intelligence tips & military radio chatter every 9 seconds
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setActiveTip(loadingScreenSubsystem.tipManager.getNextTip(factionData.factionId, session.sessionId));
+      setRadioIdx((prev) => (prev + 1) % factionData.radioChatterLinesTh.length);
+    }, 9000);
+    return () => window.clearInterval(timer);
+  }, [factionData.factionId, factionData.radioChatterLinesTh.length, session.sessionId]);
+
+  // Rotate non-duplicate faction artwork every 15 seconds if player stays in briefing
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const next = loadingScreenSubsystem.cycleArtworkWithinSession(session.sessionId);
+      if (next && !failedArtworkIdsRef.current.has(next.artworkId)) {
+        setActiveArtwork(next);
+        setUseGradientFallback(false);
+      }
+    }, 15000);
+    return () => window.clearInterval(timer);
+  }, [session.sessionId]);
+
+  // Cinematic Stage 11 transition into live RTS gameplay
+  const triggerEnterGameplay = useCallback(() => {
+    if (exitingRef.current) return;
+    if (!session.progressSubsystem.completeStageEleven()) return;
+    exitingRef.current = true;
+    audioManagerRef.current?.playTransitionChime(sound);
+    setTransitionPhase('exiting');
+    exitTimerRef.current = window.setTimeout(() => {
+      audioManagerRef.current?.dispose();
+      loadingScreenSubsystem.endSession(session.sessionId);
+      onComplete();
+    }, 460);
+  }, [onComplete, session, sound]);
+
+  // Optional 40–60s cinematic briefing countdown once Stage 10 readiness is validated
+  useEffect(() => {
+    if (!progress.readinessValidated || progress.errorMessage || briefingPaused || exitingRef.current) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setBriefingRemaining((prev) => {
+        if (prev <= 1) {
+          window.clearInterval(timer);
+          triggerEnterGameplay();
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [briefingPaused, progress.errorMessage, progress.readinessValidated, triggerEnterGameplay]);
+
+  // Lightweight atmospheric faction particle canvas with strict cleanup
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    if (
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return;
+    }
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    let rafId = 0;
+    let width = window.innerWidth;
+    let height = window.innerHeight;
+
+    const resize = () => {
+      width = window.innerWidth;
+      height = window.innerHeight;
+      canvas.width = width;
+      canvas.height = height;
+    };
+    resize();
+    window.addEventListener('resize', resize);
+
+    const colors = factionData.particleColors;
+    const count = 42;
+    const particles: Particle[] = Array.from({ length: count }, () => ({
+      x: Math.random() * width,
+      y: Math.random() * height,
+      vx: (Math.random() - 0.5) * 0.45,
+      vy:
+        factionData.particleKind === 'embers' || factionData.particleKind === 'void_sparks'
+          ? -(0.28 + Math.random() * 0.72)
+          : (Math.random() - 0.5) * 0.4,
+      size: 1.4 + Math.random() * 2.6,
+      alpha: 0.2 + Math.random() * 0.55,
+      color: colors[Math.floor(Math.random() * colors.length)],
+    }));
+
+    const renderFrame = () => {
+      ctx.clearRect(0, 0, width, height);
+      for (const p of particles) {
+        p.x += p.vx;
+        p.y += p.vy;
+        if (p.y < -10) {
+          p.y = height + 10;
+          p.x = Math.random() * width;
+        } else if (p.y > height + 10) {
+          p.y = -10;
+        }
+        if (p.x < -10) p.x = width + 10;
+        if (p.x > width + 10) p.x = -10;
+
+        ctx.globalAlpha = p.alpha;
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+      rafId = window.requestAnimationFrame(renderFrame);
+    };
+
+    rafId = window.requestAnimationFrame(renderFrame);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', resize);
+    };
+  }, [factionData.particleColors, factionData.particleKind]);
+
+  // Subtle mouse parallax (compositor transform only)
+  const handleMouseMove = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    const nx = (e.clientX / Math.max(1, window.innerWidth) - 0.5) * -14;
+    const ny = (e.clientY / Math.max(1, window.innerHeight) - 0.5) * -10;
+    setParallaxOffset({ x: nx, y: ny });
+  }, []);
+
+  // Resilient missing-image fallback strictly within the same faction
+  const handleArtworkError = useCallback(() => {
+    failedArtworkIdsRef.current.add(activeArtwork.artworkId);
+    const fallback = loadingScreenSubsystem.artworkManager.resolveFallbackArtwork(
+      factionData.factionId,
+      failedArtworkIdsRef.current,
+    );
+    if (fallback) {
+      setActiveArtwork(fallback);
+    } else {
+      setUseGradientFallback(true);
+    }
+  }, [activeArtwork.artworkId, factionData.factionId]);
+
+  const handleCycleArtwork = useCallback(() => {
+    const next = loadingScreenSubsystem.cycleArtworkWithinSession(session.sessionId);
+    if (next && !failedArtworkIdsRef.current.has(next.artworkId)) {
+      setActiveArtwork(next);
+      setUseGradientFallback(false);
+    }
+  }, [session.sessionId]);
+
+  const handleNextTip = useCallback(() => {
+    setActiveTip(loadingScreenSubsystem.tipManager.getNextTip(factionData.factionId, session.sessionId));
+  }, [factionData.factionId, session.sessionId]);
+
+  const handleToggleMuteClick = useCallback(() => {
+    if (onToggleMute) {
+      onToggleMute();
+    } else {
+      setLocalMuted((v) => !v);
+    }
+  }, [onToggleMute]);
+
+  const handleCancelClick = useCallback(() => {
+    if (exitingRef.current) return;
+    exitingRef.current = true;
+    audioManagerRef.current?.dispose();
+    loadingScreenSubsystem.cancelSession(session.sessionId);
+    if (onCancel) {
+      onCancel();
+    } else {
+      onComplete();
+    }
+  }, [onCancel, onComplete, session.sessionId]);
+
+  const kb = kenBurnsActive ? activeArtwork.kenBurnsEnd : activeArtwork.kenBurnsStart;
 
   return (
-    <div className="relative flex h-[100dvh] w-screen flex-col justify-between overflow-hidden bg-[#050a12] px-4 py-4 text-slate-100 select-none sm:px-8 sm:py-6">
-      {/* Subtle Atmospheric War Backdrop */}
-      <div className="pointer-events-none absolute inset-0">
-        <img
-          src={MAIN_MENU_KEYART_SRC}
-          alt="War Loading Backdrop"
-          referrerPolicy="no-referrer"
-          className="h-full w-full object-cover opacity-22"
-        />
+    <div
+      onMouseMove={handleMouseMove}
+      className="relative flex h-[100dvh] w-screen flex-col justify-between overflow-hidden bg-[#040811] text-slate-100 select-none"
+      style={{ background: factionData.fallbackGradient }}
+    >
+      {/* Full-Bleed Faction Loading Artwork with Ken Burns & Parallax */}
+      <div className="pointer-events-none absolute inset-0 overflow-hidden">
+        {!useGradientFallback && (
+          <img
+            key={activeArtwork.artworkId}
+            src={activeArtwork.src}
+            alt={`${factionData.factionCode} — ${activeArtwork.titleEn}`}
+            referrerPolicy="no-referrer"
+            onLoad={() => setArtworkLoaded(true)}
+            onError={handleArtworkError}
+            className="h-full w-full object-cover will-change-transform motion-reduce:transition-none"
+            style={{
+              objectPosition: activeArtwork.objectPosition,
+              opacity: artworkLoaded ? 1 : 0.85,
+              transform: `translate3d(${parallaxOffset.x}px, ${parallaxOffset.y}px, 0) scale(${kb.scale}) translate(${kb.xPct}%, ${kb.yPct}%)`,
+              transition: 'transform 16s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.6s ease',
+            }}
+          />
+        )}
+
+        {/* Volumetric Lighting Overlay & Measured Scrim for >= 4.5:1 Text Contrast */}
         <div
           className="absolute inset-0"
           style={{
-            background:
-              'radial-gradient(circle at 50% 35%, rgba(12,24,42,0.72) 0%, rgba(5,10,18,0.96) 80%)',
+            background: `radial-gradient(circle at 75% 25%, ${factionData.atmosphericGlowRgba} 0%, transparent 55%)`,
           }}
         />
+        <div className="absolute inset-0 bg-gradient-to-b from-[#040811]/82 via-[#040811]/22 to-[#040811]/95" />
       </div>
 
-      {/* Top Match Briefing Header */}
-      <header className="relative z-10 mx-auto flex w-full max-w-[1380px] flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
-        <div>
-          <div className="font-display text-xs font-bold tracking-[0.26em] text-[#FFC247]">
-            {mission ? `CAMPAIGN · ${mission.code}` : 'SKIRMISH TOTAL WAR · LOADING BATTLEFIELD'}
-          </div>
-          <h2 className="mt-0.5 text-xl font-black text-white sm:text-2xl">
-            {mission ? mission.titleTh : `สมรภูมิ ${biome.nameTh}`}
-          </h2>
-        </div>
-        <div className="flex items-center gap-4 text-xs text-slate-300">
-          <span className="flex items-center gap-1.5 font-semibold">
-            <Swords className="h-4 w-4 text-[#FF425A]" />
-            ศึก {config.teamCount} ฝ่าย
-          </span>
-          <span className="flex items-center gap-1.5 font-semibold">
-            <Shield className="h-4 w-4 text-[#00F0FF]" />
-            {FACTIONS[config.playerFactionId].name}
-          </span>
-          <span className="flex items-center gap-1.5 font-semibold" style={{ color: playerColor.hex }}>
-            <span
-              className="h-2.5 w-2.5 rounded-xs border border-white/50"
-              style={{ backgroundColor: playerColor.hex }}
-            />
-            สีทีม: {playerColor.colorNameTh}
-          </span>
-          <span className="hidden items-center gap-1.5 text-[#FFC247] md:flex">
-            <Music className="h-3.5 w-3.5" />
-            <span className="max-w-[260px] truncate">{currentTrackTitle}</span>
-          </span>
-        </div>
-      </header>
+      {/* Lightweight Faction Atmospheric Particle Canvas */}
+      <canvas
+        ref={canvasRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-10 h-full w-full"
+      />
 
-      {/* Center 4-Faction Hero Showcase Grid (NEO CORPS, IRON REIGN, VOID SYNDICATE, TITAN FEDERATION) */}
-      <main className="relative z-10 mx-auto my-auto flex w-full max-w-[1380px] flex-col gap-3 py-3">
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          {FACTION_LOADING_LIST.map((hero) => {
-            const isPlayer = hero.factionId === config.playerFactionId;
-            const inMatch = activeFactions.some((a) => a.factionId === hero.factionId);
-            return (
-              <div
-                key={hero.factionId}
-                className={`relative flex h-[250px] flex-col justify-end overflow-hidden rounded-xs border transition-opacity sm:h-[390px] ${
-                  isPlayer
-                    ? 'shadow-[0_0_30px_rgba(255,194,71,0.22)]'
-                    : inMatch
-                      ? 'border-white/20'
-                      : 'border-white/10 opacity-55'
-                }`}
-                style={{
-                  background: hero.fallbackGradient,
-                  borderColor: isPlayer ? playerColor.hex : undefined,
-                }}
-              >
-                <img
-                  src={hero.portraitSrc}
-                  alt={hero.callsignEn}
-                  referrerPolicy="no-referrer"
-                  className="absolute inset-0 h-full w-full object-cover"
-                  style={{ objectPosition: hero.imageObjectPosition }}
-                />
-                <div
-                  className="absolute inset-0"
-                  style={{
-                    background:
-                      'linear-gradient(180deg, rgba(5,10,18,0.22) 0%, rgba(5,10,18,0.2) 45%, rgba(5,10,18,0.96) 100%)',
-                  }}
-                />
+      {/* Responsive Ultrawide & 16:9 Safe UI Container */}
+      <div className="relative z-20 mx-auto flex h-full w-full max-w-[1600px] flex-col justify-between px-5 py-5 sm:px-8 sm:py-6 lg:px-12 lg:py-8">
+        {/* WBP_FactionIdentity */}
+        <WBP_FactionIdentity
+          factionData={factionData}
+          artwork={activeArtwork}
+          theaterTitleTh={theaterTitleTh}
+          modeLabelTh={modeLabelTh}
+          teamCount={config.teamCount}
+          allianceSummaryTh={allianceSummaryTh}
+          playerColorHex={playerColor.hex}
+          playerColorNameTh={playerColor.colorNameTh}
+          currentTrackTitle={currentTrackTitle}
+        />
 
-                {/* Top Corner Role Strip */}
-                <div className="relative z-10 flex items-center justify-between px-3 pt-2.5">
-                  <span
-                    className="bg-[#060d18]/85 px-2 py-0.5 font-display text-[11px] font-black tracking-[0.18em]"
-                    style={{ color: hero.accentHex }}
-                  >
-                    {hero.callsignEn}
-                  </span>
-                  <span
-                    className={`px-2 py-0.5 text-[11px] font-bold ${
-                      isPlayer
-                        ? 'bg-[#FFC247] text-[#08111e]'
-                        : inMatch
-                          ? 'bg-[#FF425A]/85 text-white'
-                          : 'bg-[#08121f]/80 text-slate-400'
-                    }`}
-                  >
-                    {isPlayer ? 'ฝ่ายของคุณ' : inMatch ? 'ศัตรูในศึก' : 'กองกำลังสำรอง'}
-                  </span>
-                </div>
-
-                {/* Bottom Commander Info */}
-                <div className="relative z-10 mt-auto p-3.5">
-                  <div className="text-base font-extrabold text-white">
-                    {hero.factionNameTh}
-                  </div>
-                  <div className="text-xs font-semibold" style={{ color: hero.accentHex }}>
-                    {hero.commanderNameTh}
-                  </div>
-                  <div className="mt-1 line-clamp-2 text-[11px] leading-snug text-slate-300">
-                    {hero.battleMottoTh}
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </main>
-
-      {/* Bottom Classic RTS 1% - 100% Progress Bar & Tactical Tip */}
-      <footer className="relative z-10 mx-auto w-full max-w-[1380px] space-y-2.5 border-t border-white/10 pt-3">
-        <div className="flex flex-wrap items-end justify-between gap-2">
-          <div>
-            <div className="text-xs font-bold text-[#00F0FF] sm:text-sm">
-              {getPhaseLabel(progress)}
+        {/* Lower-Mid Focal Balance: Keep Center Artwork Unobstructed while Grounding Commander & Intel */}
+        <div className="mt-auto space-y-4">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-stretch">
+            <div className="lg:col-span-7">
+              <WBP_CommanderProfile
+                factionData={factionData}
+                radioLineTh={factionData.radioChatterLinesTh[radioIdx] ?? factionData.radioChatterLinesTh[0]}
+              />
             </div>
-            <div className="mt-0.5 text-xs text-slate-300">
-              <span className="font-bold text-[#FFC247]">เคล็ดลับยุทธวิธี:</span> {tipText}
+            <div className="lg:col-span-5">
+              <WBP_LoadingIntelligence
+                factionData={factionData}
+                tip={activeTip}
+                artworkCaptionTh={activeArtwork.sceneCaptionTh}
+                onNextTip={handleNextTip}
+              />
             </div>
           </div>
-          <div className="font-display text-3xl font-black text-[#FFC247] tabular-nums sm:text-4xl">
-            {progress}%
-          </div>
-        </div>
 
-        {/* Progress Bar Track */}
-        <div className="relative h-3.5 w-full overflow-hidden rounded-xs border border-[#35BFFF]/45 bg-[#091423]">
-          <div
-            className="h-full transition-all duration-100 ease-out"
-            style={{
-              width: `${progress}%`,
-              background:
-                'linear-gradient(90deg, #00c4ff 0%, #35bfff 45%, #ffc247 100%)',
-            }}
+          {/* WBP_LoadingProgress */}
+          <WBP_LoadingProgress
+            factionData={factionData}
+            progress={progress}
+            briefingSecondsRemaining={briefingRemaining}
+            briefingPaused={briefingPaused}
+            muted={effectiveMuted}
+            onDeployNow={triggerEnterGameplay}
+            onToggleBriefingPause={() => setBriefingPaused((p) => !p)}
+            onCycleArtwork={handleCycleArtwork}
+            onToggleMute={handleToggleMuteClick}
+            onCancel={handleCancelClick}
           />
         </div>
-      </footer>
+      </div>
+
+      {/* WBP_LoadingTransition */}
+      <WBP_LoadingTransition phase={transitionPhase} accentHex={factionData.primaryAccentHex} />
     </div>
   );
 };
+
+export const MatchLoadingScreen = WBP_CinematicLoadingScreen;

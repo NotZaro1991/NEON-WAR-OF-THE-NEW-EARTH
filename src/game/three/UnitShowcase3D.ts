@@ -148,11 +148,11 @@ export class UnitShowcase3D {
     this.scene.background = new THREE.Color(0x070c17);
     this.scene.fog = new THREE.FogExp2(0x070c17, 0.028);
 
-    // Metallic IBL Environment
+    // Metallic IBL Environment tuned for chrome, titanium & clearcoat reflections
     this.pmremGenerator = new THREE.PMREMGenerator(this.renderer);
     this.envRT = this.pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
     this.scene.environment = this.envRT.texture;
-    this.scene.environmentIntensity = 0.78;
+    this.scene.environmentIntensity = 1.08;
 
     // Three-Point Industrial Studio Lighting Rig
     const hemi = new THREE.HemisphereLight(0x67e8f9, 0x0f172a, 0.7);

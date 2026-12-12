@@ -7,6 +7,11 @@ import { buildInfantry60UnitModel } from './Infantry60Models';
 import { buildRoster60UnitModel } from './Roster60Models';
 import { getUnitTechTextures, UnitTechSurfaceKind } from './UnitTechTextures';
 import {
+  applyUltraFuturisticUnitRig,
+  FACTION_ULTRA_STYLES,
+  resolveUnitFactionId,
+} from './UltraUnitRigSystem';
+import {
   addEngineeredTurretHardware,
   buildEngineeredMainGunBarrel,
   buildEngineeredTrackedChassis,
@@ -29,8 +34,8 @@ export interface NeonBeamTextureSet {
  */
 export const neonShaderUniforms = {
   uTime: { value: 0 },
-  uPulseSpeed: { value: 2.2 },
-  uGlowBoost: { value: 0.58 },
+  uPulseSpeed: { value: 2.0 },
+  uGlowBoost: { value: 0.22 },
 };
 
 /**
@@ -140,29 +145,37 @@ export function createProceduralTextureSet(maxAnisotropy: number): NeonBeamTextu
 }
 
 function makeSteelMat(
-  hex = 0x141a30,
-  roughness = 0.42,
-  metalness = 0.7,
+  hex = 0x1b2230,
+  roughness = 0.44,
+  metalness = 0.78,
   techKind?: UnitTechSurfaceKind,
   circuitGlowHex?: number,
-  circuitIntensity = 0.24,
-): THREE.MeshStandardMaterial {
+  circuitIntensity = 0.04,
+  clearcoat = 0.22,
+  iridescence = 0,
+): THREE.MeshPhysicalMaterial {
   const tech = techKind ? getUnitTechTextures(techKind) : null;
-  return new THREE.MeshStandardMaterial({
+  return new THREE.MeshPhysicalMaterial({
     color: hex,
     roughness,
     metalness,
+    clearcoat,
+    clearcoatRoughness: 0.34,
+    iridescence,
+    iridescenceIOR: 1.38,
+    envMapIntensity: 1.14,
     ...(tech
       ? {
           map: tech.map,
-          bumpMap: tech.bumpMap,
-          bumpScale: 0.022,
+          normalMap: tech.normalMap,
+          normalScale: new THREE.Vector2(0.96, 0.96),
           roughnessMap: tech.roughnessMap,
+          metalnessMap: tech.metalnessMap,
           ...(circuitGlowHex !== undefined
             ? {
                 emissive: circuitGlowHex,
                 emissiveMap: tech.emissiveMap,
-                emissiveIntensity: circuitIntensity,
+                emissiveIntensity: Math.min(0.06, circuitIntensity * 0.2),
               }
             : {}),
         }
@@ -170,22 +183,22 @@ function makeSteelMat(
   });
 }
 
-function makeNeonMat(hex: number, intensity = 1.05): THREE.MeshStandardMaterial {
+function makeNeonMat(hex: number, intensity = 0.3): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({
     color: hex,
     emissive: hex,
-    emissiveIntensity: intensity,
-    roughness: 0.28,
-    metalness: 0.15,
+    emissiveIntensity: Math.min(0.45, intensity),
+    roughness: 0.3,
+    metalness: 0.2,
     toneMapped: true,
   });
 }
 
 /**
  * Custom GLSL Neon Pulse Glow Shader Material.
- * Balanced low-glare neon trim with subtle breathing pulse (comfortable for long RTS sessions).
+ * Realistic Sci-Fi Military restrained emissive strictly for energy cores, sensors & status lamps.
  */
-export function makeNeonPulseShaderMat(hex: number, glowIntensity = 0.82): THREE.ShaderMaterial {
+export function makeNeonPulseShaderMat(hex: number, glowIntensity = 0.28): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
       uTime: neonShaderUniforms.uTime,
@@ -213,14 +226,14 @@ export function makeNeonPulseShaderMat(hex: number, glowIntensity = 0.82): THREE
       varying vec3 vNormalView;
       varying vec3 vViewPos;
       void main() {
-        float pulse = (sin(uTime * uPulseSpeed) * 0.16) + 0.84;
+        float pulse = (sin(uTime * uPulseSpeed) * 0.12) + 0.88;
         vec3 n = normalize(vNormalView);
         vec3 v = normalize(vViewPos);
-        float rim = pow(1.0 - abs(dot(n, v)), 1.6);
+        float rim = pow(1.0 - abs(dot(n, v)), 1.7);
         float brightness = dot(uNeonColor, vec3(0.299, 0.587, 0.114));
-        vec3 core = uNeonColor * (0.72 + rim * 0.28);
-        vec3 glow = uNeonColor * max(0.28, brightness) * uGlowIntensity * pulse * uGlowBoost;
-        gl_FragColor = vec4(core + glow * 0.26, 1.0);
+        vec3 core = uNeonColor * (0.58 + rim * 0.22);
+        vec3 glow = uNeonColor * max(0.22, brightness) * uGlowIntensity * pulse * uGlowBoost;
+        gl_FragColor = vec4(core + glow * 0.18, 1.0);
       }
     `,
     toneMapped: true,
@@ -357,26 +370,72 @@ export function createUnitModel(
   classId: UnitClassId,
   teamColorNum: number,
   neonHalo?: THREE.CanvasTexture,
+  factionId?: FactionId,
 ): THREE.Group {
   const group = new THREE.Group();
+  const baseTpl = UNIT_TEMPLATES[classId];
+  const resolvedFaction = resolveUnitFactionId(baseTpl, factionId, teamColorNum);
+  const ultraStyle = FACTION_ULTRA_STYLES[resolvedFaction];
+
   const isCyberUnit =
     classId === UnitClassId.StealthCommando ||
     classId === UnitClassId.TeslaHoverTank ||
     classId === UnitClassId.OrbitalDreadnought;
-  const unitTechKind: UnitTechSurfaceKind = isCyberUnit ? 'cyber' : 'armor';
-  const darkHull = makeSteelMat(0x1b2438, 0.42, 0.74, unitTechKind, teamColorNum, 0.22);
-  const armorPlate = makeSteelMat(0x364863, 0.34, 0.68, unitTechKind, teamColorNum, 0.32);
-  const gunmetal = makeSteelMat(0x283142, 0.46, 0.82, unitTechKind);
-  const treadRubber = makeSteelMat(0x11151f, 0.88, 0.08);
-  const violetTurretMat = makeSteelMat(0x2c1b54, 0.3, 0.72, 'cyber', 0xa855f7, 0.34);
+  const unitTechKind: UnitTechSurfaceKind = isCyberUnit
+    ? 'obsidian_stealth'
+    : ultraStyle.surfaceKind;
+  const darkHull = makeSteelMat(
+    ultraStyle.secondaryHex,
+    ultraStyle.roughness + 0.06,
+    Math.min(0.94, ultraStyle.metalness + 0.06),
+    unitTechKind,
+    teamColorNum,
+    0.26,
+    ultraStyle.clearcoat * 0.7,
+    ultraStyle.iridescence * 0.65,
+  );
+  const armorPlate = makeSteelMat(
+    ultraStyle.primaryHex,
+    ultraStyle.roughness,
+    ultraStyle.metalness,
+    unitTechKind,
+    teamColorNum,
+    0.36,
+    ultraStyle.clearcoat,
+    ultraStyle.iridescence,
+  );
+  const gunmetal = makeSteelMat(
+    ultraStyle.chromeTrimHex,
+    0.16,
+    0.94,
+    unitTechKind,
+    undefined,
+    0,
+    0.9,
+    ultraStyle.iridescence * 0.3,
+  );
+  const treadRubber = makeSteelMat(0x11151f, 0.88, 0.08, undefined, undefined, 0, 0);
+  const violetTurretMat = makeSteelMat(
+    0x241748,
+    0.22,
+    0.82,
+    'obsidian_stealth',
+    0xa855f7,
+    0.4,
+    0.92,
+    0.68,
+  );
   const cockpitGlass = new THREE.MeshPhysicalMaterial({
-    color: 0x092438,
-    roughness: 0.08,
-    metalness: 0.35,
+    color: 0x072034,
+    roughness: 0.05,
+    metalness: 0.4,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.08,
+    clearcoatRoughness: 0.04,
+    iridescence: 0.55,
+    iridescenceIOR: 1.5,
+    envMapIntensity: 1.6,
   });
-  const copperCoil = makeSteelMat(0xb4693a, 0.32, 0.86, 'armor');
+  const copperCoil = makeSteelMat(0xc87d44, 0.24, 0.92, 'forged_steel', undefined, 0, 0.65);
 
   // Helper for high-detail articulated military exo-trooper figures (used across classic & faction infantry)
   const addEngineeredTrooper = (
@@ -732,54 +791,214 @@ export function createUnitModel(
     }
 
     case UnitClassId.NeonHarvester: {
-      // Heavy 6-Wheel Armored Ore Hauler with spinning wheels, armored cab, crystal hopper & plasma drills
+      // AAA 6-Wheel Heavy Armored Mineral Harvester with REAL 3D Dynamic Cargo System:
+      // - Suspension chassis group (squats visibly under heavy mineral load)
+      // - Open-bed armored dump hopper with metallic ribbed floor & hydraulic dump pivot
+      // - 14 sculpted 3D faceted crystal/mineral ore chunks (EMPTY = 0 visible, LOADED = progressive pile)
+      // - Articulated front hydraulic mining scoop/drill arms for LOADING animation
       const wheels: THREE.Object3D[] = [];
-      for (const sx of [-0.38, 0.38]) {
-        for (const wz of [-0.34, 0.0, 0.34]) {
-          const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.13, 12), treadRubber);
+      for (const sx of [-0.4, 0.4]) {
+        for (const wz of [-0.36, 0.0, 0.36]) {
+          const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.145, 0.135, 14), treadRubber);
           wheel.rotation.z = Math.PI / 2;
-          wheel.position.set(sx, 0.14, wz);
-          const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.145, 8), gunmetal);
+          wheel.position.set(sx, 0.145, wz);
+          const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.064, 0.064, 0.15, 8), gunmetal);
           wheel.add(hub);
           group.add(wheel);
           wheels.push(wheel);
         }
       }
 
-      const chassis = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.24, 1.02), darkHull);
-      chassis.position.y = 0.21;
-      group.add(chassis);
+      // Suspension chassis group: squats under cargo weight during transport
+      const chassisGroup = new THREE.Group();
+      chassisGroup.position.set(0, 0, 0);
+      group.add(chassisGroup);
 
-      const cab = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.28, 0.34), armorPlate);
-      cab.position.set(0, 0.43, 0.3);
-      group.add(cab);
+      const chassis = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.2, 1.08), darkHull);
+      chassis.position.y = 0.22;
+      chassisGroup.add(chassis);
 
-      const windshield = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.12, 0.06), cockpitGlass);
-      windshield.position.set(0, 0.46, 0.47);
-      group.add(windshield);
-
-      const cabGlow = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.04, 0.05), neonTeam);
-      cabGlow.position.set(0, 0.37, 0.48);
-      group.add(cabGlow);
-
-      // Glowing Crystal Hopper
-      const hopperWall = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.24, 0.54), gunmetal);
-      hopperWall.position.set(0, 0.39, -0.2);
-      group.add(hopperWall);
-
-      const hopperCore = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.24, 0.44), neonGreen);
-      hopperCore.position.set(0, 0.47, -0.2);
-      group.add(hopperCore);
-
-      for (const sx of [-0.27, 0.27]) {
-        const claw = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.15, 0.3), gunmetal);
-        claw.position.set(sx, 0.15, 0.58);
-        group.add(claw);
-        const tip = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.06, 0.12), neonGreen);
-        tip.position.set(sx, 0.15, 0.74);
-        group.add(tip);
+      // Side armor mudguards & heavy industrial side bumper rails
+      for (const sx of [-0.39, 0.39]) {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.08, 0.96), gunmetal);
+        rail.position.set(sx, 0.29, 0.0);
+        chassisGroup.add(rail);
       }
+
+      // Armored forward cockpit cab with visor & faction badge strip
+      const cab = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.28, 0.35), armorPlate);
+      cab.position.set(0, 0.44, 0.33);
+      chassisGroup.add(cab);
+
+      const cabRoof = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.05, 0.28), darkHull);
+      cabRoof.position.set(0, 0.59, 0.31);
+      chassisGroup.add(cabRoof);
+
+      const windshield = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.11, 0.05), cockpitGlass);
+      windshield.position.set(0, 0.47, 0.51);
+      chassisGroup.add(windshield);
+
+      const cabStatusBar = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.028, 0.04), neonTeam);
+      cabStatusBar.position.set(0, 0.37, 0.515);
+      chassisGroup.add(cabStatusBar);
+
+      // Twin rear hydraulic dump cylinders connecting chassis to tilting bed
+      const hydraulicCylinders: THREE.Object3D[] = [];
+      for (const sx of [-0.22, 0.22]) {
+        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.038, 0.22, 8), gunmetal);
+        cyl.position.set(sx, 0.32, 0.02);
+        cyl.rotation.x = 0.28;
+        chassisGroup.add(cyl);
+        hydraulicCylinders.push(cyl);
+      }
+
+      // Articulated 3D Dump Hopper Bed pivoted at rear hinge (tilts backward to unload!)
+      const hopperPivot = new THREE.Group();
+      hopperPivot.position.set(0, 0.33, -0.5);
+      chassisGroup.add(hopperPivot);
+
+      // Ribbed metallic cargo bed floor (clearly visible in EMPTY state)
+      const bedFloor = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.05, 0.62), darkHull);
+      bedFloor.position.set(0, 0.025, 0.3);
+      hopperPivot.add(bedFloor);
+
+      for (let r = 0; r < 5; r++) {
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.022, 0.035), gunmetal);
+        rib.position.set(0, 0.058, 0.08 + r * 0.11);
+        hopperPivot.add(rib);
+      }
+
+      // Open-top armored side walls, front bulkhead & hinged rear tailgate (EMPTY bed clearly readable)
+      const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.22, 0.62), armorPlate);
+      leftWall.position.set(-0.31, 0.14, 0.3);
+      hopperPivot.add(leftWall);
+
+      const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.22, 0.62), armorPlate);
+      rightWall.position.set(0.31, 0.14, 0.3);
+      hopperPivot.add(rightWall);
+
+      const frontBulkhead = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.24, 0.06), gunmetal);
+      frontBulkhead.position.set(0, 0.15, 0.59);
+      hopperPivot.add(frontBulkhead);
+
+      const tailgatePivot = new THREE.Group();
+      tailgatePivot.position.set(0, 0.23, 0.0);
+      const tailgate = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.16, 0.04), gunmetal);
+      tailgate.position.set(0, -0.08, 0.01);
+      tailgatePivot.add(tailgate);
+      hopperPivot.add(tailgatePivot);
+
+      // Subtle cargo fill indicator LED strip on side of hopper
+      const cargoLedMat = new THREE.MeshStandardMaterial({
+        color: 0x334155,
+        emissive: 0x10b981,
+        emissiveIntensity: 0.0,
+        roughness: 0.35,
+        metalness: 0.4,
+      });
+      for (const sx of [-0.345, 0.345]) {
+        const led = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.03, 0.38), cargoLedMat);
+        led.position.set(sx, 0.19, 0.3);
+        hopperPivot.add(led);
+      }
+
+      // 3D Dynamic Mineral Ore Cargo Pile: 14 sculpted crystal/mineral chunks inside the open bed
+      // All chunks start hidden (EMPTY STATE = 100% empty metal hopper floor!)
+      const oreGroup = new THREE.Group();
+      oreGroup.position.set(0, 0.06, 0.3);
+      hopperPivot.add(oreGroup);
+
+      const oreMineralMat = new THREE.MeshPhysicalMaterial({
+        color: 0x26b87a,
+        emissive: 0x0f9f63,
+        emissiveIntensity: 0.22,
+        roughness: 0.24,
+        metalness: 0.38,
+        clearcoat: 0.55,
+        clearcoatRoughness: 0.22,
+        flatShading: true,
+      });
+      const oreRockMat = new THREE.MeshStandardMaterial({
+        color: 0x4b5c58,
+        emissive: 0x0b5e3c,
+        emissiveIntensity: 0.08,
+        roughness: 0.72,
+        metalness: 0.34,
+        flatShading: true,
+      });
+
+      const oreGeoCrystal = new THREE.DodecahedronGeometry(0.095, 0);
+      const oreGeoShard = new THREE.OctahedronGeometry(0.088, 0);
+
+      // Deterministic natural stacked ore positions (strictly bounded inside [-0.21..0.21] x [-0.21..0.21])
+      const oreLayout: Array<[number, number, number, number, number, number, boolean]> = [
+        // Bottom bed layer (6 chunks)
+        [-0.14, 0.055, -0.14, 1.05, 0.76, 0.95, false],
+        [0.02, 0.055, -0.15, 0.96, 0.82, 1.02, true],
+        [0.15, 0.055, -0.12, 1.0, 0.74, 0.92, false],
+        [-0.15, 0.055, 0.08, 1.02, 0.78, 0.98, true],
+        [0.0, 0.06, 0.06, 1.12, 0.85, 1.04, false],
+        [0.15, 0.055, 0.1, 0.96, 0.8, 0.96, true],
+        // Mid stacked layer (5 chunks)
+        [-0.1, 0.135, -0.05, 0.92, 0.88, 0.94, true],
+        [0.08, 0.135, -0.06, 0.98, 0.9, 0.92, true],
+        [-0.08, 0.14, 0.12, 0.9, 0.84, 0.9, false],
+        [0.1, 0.14, 0.11, 0.94, 0.86, 0.94, true],
+        [0.0, 0.145, 0.01, 1.04, 0.92, 1.0, true],
+        // Upper crown heap (3 crystal-rich chunks)
+        [-0.05, 0.215, -0.02, 0.86, 0.95, 0.84, true],
+        [0.06, 0.215, 0.04, 0.88, 0.92, 0.82, true],
+        [0.0, 0.255, 0.01, 0.76, 1.04, 0.78, true],
+      ];
+
+      const oreChunks: THREE.Mesh[] = [];
+      for (let i = 0; i < oreLayout.length; i++) {
+        const [ox, oy, oz, sx, sy, sz, isCrystal] = oreLayout[i];
+        const chunk = new THREE.Mesh(
+          isCrystal ? oreGeoShard : oreGeoCrystal,
+          isCrystal ? oreMineralMat : oreRockMat,
+        );
+        chunk.position.set(ox, oy, oz);
+        chunk.scale.set(sx, sy, sz);
+        chunk.rotation.set(0.35 * i, 0.72 * i, 0.28 * (i % 4));
+        chunk.visible = false;
+        chunk.userData.basePos = new THREE.Vector3(ox, oy, oz);
+        chunk.userData.baseScale = new THREE.Vector3(sx, sy, sz);
+        oreGroup.add(chunk);
+        oreChunks.push(chunk);
+      }
+
+      // Articulated front hydraulic mining scoop / drill arms (animated during Harvesting/Loading)
+      const scoopArms: THREE.Object3D[] = [];
+      for (const sx of [-0.28, 0.28]) {
+        const armPivot = new THREE.Group();
+        armPivot.position.set(sx, 0.22, 0.52);
+
+        const boom = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.11, 0.28), gunmetal);
+        boom.position.set(0, -0.03, 0.12);
+        armPivot.add(boom);
+
+        const scoopHead = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, 0.14), armorPlate);
+        scoopHead.position.set(0, -0.06, 0.28);
+        armPivot.add(scoopHead);
+
+        const laserBit = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.038, 0.12, 8), neonGreen);
+        laserBit.rotation.x = Math.PI / 2;
+        laserBit.position.set(0, -0.06, 0.38);
+        armPivot.add(laserBit);
+
+        chassisGroup.add(armPivot);
+        scoopArms.push(armPivot);
+      }
+
       group.userData.wheels = wheels;
+      group.userData.harvesterChassisGroup = chassisGroup;
+      group.userData.harvesterHopperPivot = hopperPivot;
+      group.userData.harvesterTailgatePivot = tailgatePivot;
+      group.userData.harvesterOreGroup = oreGroup;
+      group.userData.harvesterOreChunks = oreChunks;
+      group.userData.harvesterScoopArms = scoopArms;
+      group.userData.harvesterCargoLedMat = cargoLedMat;
       break;
     }
 
@@ -2094,6 +2313,10 @@ export function createUnitModel(
       break;
     }
   }
+
+  // Attach modular Ultra-Futuristic mechanical rig (reactor core, combat armor flaps,
+  // chrome hydraulic stabilizers, faction silhouette architecture, and engine plasma thrusters)
+  applyUltraFuturisticUnitRig(group, tplMeta, resolvedFaction, teamColorNum);
 
   return group;
 }

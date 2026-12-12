@@ -2,15 +2,20 @@ import { describe, expect, it } from 'vitest';
 import { RtsMusicPlayer, WAR_SOUNDTRACK_20 } from '../src/game/audio/RtsMusicPlayer';
 import { SoundEngine } from '../src/game/audio/SoundEngine';
 import {
-  ALL_15_RTS_VOICE_EVENTS,
-  FACTION_15_EVENT_VOICE_BANK,
-  FACTION_UNIT_BATTLE_DUB_BANK,
-  FACTION_VOICE_IDENTITIES,
-  resolveAcousticMode,
-  roleToUnitArchetype,
-  RtsVoiceCategory,
-  ThaiRtsVoiceEngine,
-} from '../src/game/audio/ThaiRtsVoiceEngine';
+  ALL_15_VOICE_EVENTS,
+  computeVoiceRmsNormalizationGain,
+  FACTION_15_EVENT_LINES,
+  FACTION_VOICE_PROFILES,
+  resolveThaiTtsVoicePersona,
+  resolveUnitVoiceArchetype,
+  resolveVoiceAcousticMode,
+  ThaiVoiceActingEngine,
+} from '../src/game/audio/ThaiVoiceActingEngine';
+import {
+  ACHIEVEMENT_DEFINITIONS,
+  CombatAchievementManager,
+  getCommanderRank,
+} from '../src/game/data/achievements';
 import { BiomeId } from '../src/game/data/biomes';
 import { BUILDING_TEMPLATES, BuildingTypeId } from '../src/game/data/buildingTemplates';
 import {
@@ -20,7 +25,18 @@ import {
   RTS_LOADING_TIPS_TH,
 } from '../src/game/data/factionLoadingAssets';
 import { FACTIONS, FactionId } from '../src/game/data/factions';
-import { DEFAULT_GAME_SETTINGS, QUALITY_PRESET_PATCHES } from '../src/game/data/gameSettings';
+import {
+  ALL_CHRONICLE_CHAPTERS,
+  CHRONICLE_KEYART_PATHS,
+  FACTION_CHRONICLE_BOOKS,
+  FACTION_CHRONICLE_BOOK_LIST,
+  WORLD_CHRONICLE_PROLOGUE,
+} from '../src/game/data/worldChronicle';
+import {
+  DEFAULT_GAME_SETTINGS,
+  GraphicsQualityPreset,
+  QUALITY_PRESET_PATCHES,
+} from '../src/game/data/gameSettings';
 import { MapSizeId, TEAM_PALETTE } from '../src/game/data/mapPresets';
 import {
   FACTION_NUCLEAR_WEAPONS,
@@ -28,9 +44,45 @@ import {
   MAP_CONTROL_UPGRADE_TIERS,
   TACTICAL_ABILITIES,
 } from '../src/game/data/tacticalSystems';
-import { TECH_UPGRADES, TechUpgradeId, getTechDataCoreCost } from '../src/game/data/techUpgrades';
+import { REFINERY_UPGRADE_TIERS, SUPER_WEAPON_CONFIGS } from '../src/game/data/superWeaponData';
+import {
+  TECH_GRAPHIC_SPECS,
+  TECH_UPGRADE_LIST,
+  TECH_UPGRADES,
+  TechUpgradeId,
+  getTechDataCoreCost,
+} from '../src/game/data/techUpgrades';
 import { createProceduralBattlefield, generateRandomMapSeed } from '../src/game/simulation/mapGenerator';
+import {
+  computePowerGridState,
+  FACTION_REACTOR_IDENTITIES,
+  POWER_REACTOR_UPGRADE_TIERS,
+} from '../src/game/simulation/PowerGridSubsystem';
 import { FACTION_HUD_THEMES } from '../src/ui/factionUiThemes';
+import {
+  computeRedAlertPowerMetrics,
+  FACTION_POWER_BAR_THEMES,
+  RA_POWER_SEGMENT_COUNT,
+} from '../src/ui/RedAlertPowerBar';
+import { getUniqueUnitPortraitDNA } from '../src/ui/UniqueUnitPortraitCanvas';
+import { getUnit25DVisualSpec } from '../src/ui/UnitPortrait25DStage';
+import {
+  computeCappedUnitHonorBonuses,
+  exportUe5MilitaryHonorsDataTable,
+  getMedalsForFaction,
+  MAX_UNIT_HONOR_BONUS,
+  MILITARY_MEDALS_25,
+  MilitaryHonorsManager,
+  UNIT_HONOR_STATUS_LIST,
+} from '../src/game/data/militaryHonors';
+import {
+  ALL_COMMANDER_EVENTS,
+  ALL_DIALOGUE_CATEGORIES,
+  COMMANDER_DIALOGUES,
+  exportUe5DialogueDataTable,
+  getUnitDialogueProfile,
+  runDialogueQualityAudit,
+} from '../src/game/data/unitDialogueDatabase';
 import {
   buildUe5DataAssetJson,
   FACTION_60_GENERATOR_DB,
@@ -38,19 +90,59 @@ import {
   validateUnitGeneratorRecord,
 } from '../src/game/data/unitGeneratorDb';
 import {
+  computeUnitStatComparison,
+  FACTION_PRESENTATION_LIST,
+  FACTION_PRESENTATION_THEMES,
+  getRosterForFactionAndCategory,
+  getSampleShowcaseProfiles,
+  getUnitEquipmentLoadout,
+  PRESENTATION_UNIT_CATEGORIES,
+  resolvePresentationCategory,
+  UE5_UNIT_PROFILE_DELIVERABLE,
+  VETERAN_LEVELS,
+} from '../src/game/data/unitPresentationSystem';
+import {
+  AAA_FACTION_PROFILE_LIST,
+  AAA_FACTION_PROFILES,
   ALL_120_FACTION_UNITS,
   FACTION_SC2_PORTRAIT_SRC,
+  getAaaUnitProfile,
   getBuildingProfile,
   getCommanderProfile,
+  getUnitAudioArchetype,
   getUnitProfile,
-  getUnitVoiceRole,
 } from '../src/game/data/unitProfiles';
 import * as THREE from 'three';
+import { createUnitModel } from '../src/game/three/ProceduralModels';
+import {
+  AaaHealthBarSystem,
+  computeResolutionScaleFactor,
+  createHealthBarAnimState,
+  CRITICAL_HP_THRESHOLD,
+  DAMAGED_HP_THRESHOLD,
+  FACTION_HEALTH_BAR_MATERIALS,
+  getBuildingHealthBarSizing,
+  getHealthSeverity,
+  getUnitHealthBarSizing,
+  HEALTH_BAR_AFFILIATION_COLORS,
+  resolveHealthBarColors,
+  stepHealthBarAnimState,
+} from '../src/game/three/AaaHealthBarSystem';
+import {
+  animateUltraUnitRig,
+  FACTION_ULTRA_STYLES,
+  UltraRigRuntime,
+} from '../src/game/three/UltraUnitRigSystem';
 import {
   buildArchitecturalBuildingModel,
   FACTION_BUILDING_PALETTES,
 } from '../src/game/three/ArchitecturalBuildingModels';
-import { computeBurnStage, getProgressiveFireSpec } from '../src/game/three/CinematicVfxSystem';
+import {
+  computeBurnStage,
+  computeWindVector,
+  getExplosionTierSpec,
+  getProgressiveFireSpec,
+} from '../src/game/three/CinematicVfxSystem';
 import { getUnitVisualDNA } from '../src/game/three/UnitPortraitStudio3D';
 import {
   ArmorClass,
@@ -63,7 +155,20 @@ import {
   WeaponType,
 } from '../src/game/data/unitTemplates';
 import { VETERANCY_TIERS } from '../src/game/data/veterancy';
-import { WeatherType } from '../src/game/data/weather';
+import {
+  pickNextStormWeather,
+  WEATHER_CONFIGS,
+  WEATHER_CYCLE_ORDER,
+  WeatherType,
+} from '../src/game/data/weather';
+import {
+  createAnimatedWaterMaterial,
+  enhanceFoliageMaterialWithWind,
+  enhanceTerrainMaterialWithWorldShader,
+  resolveWorldScalabilityProfile,
+  VehicleTrackSystem,
+  VolumetricAtmosphereRig,
+} from '../src/game/three/WorldEnvironmentSystem';
 import {
   computeWallDragLine,
   DAY_PHASE_SECONDS,
@@ -866,9 +971,9 @@ describe('GameSimulation (16 Teams, 4 Factions, 20m/20m Day-Night Cycle)', () =>
     expect(sim.queueUnitProduction(UnitClassId.XS15, PLAYER_TEAM)).toBe(false);
   });
 
-  it('guarantees 120 completely unique unit profiles with zero duplicates and enables vivid red HP bars by default', () => {
+  it('guarantees 120 completely unique unit profiles with zero duplicates and defaults to uncluttered smart hover/select AAA HP bars', () => {
     expect(ALL_120_FACTION_UNITS.length).toBe(120);
-    expect(DEFAULT_GAME_SETTINGS.alwaysShowHpBars).toBe(true);
+    expect(DEFAULT_GAME_SETTINGS.alwaysShowHpBars).toBe(false);
 
     const pilotNames = new Set<string>();
     const dnaCodes = new Set<string>();
@@ -896,9 +1001,9 @@ describe('GameSimulation (16 Teams, 4 Factions, 20m/20m Day-Night Cycle)', () =>
     expect(studioTags.size).toBe(120);
   });
 
-  it('provides 25 technologies, 4 new universal buildings, 6 special research buildings per faction, and alien lunar terrain with rivers, lava, alien trees, and ancient ruins', () => {
-    // 1. Verify 25 unique technologies
-    expect(Object.keys(TECH_UPGRADES).length).toBe(25);
+  it('provides 29 technologies (Tier 1–4), 4 new universal buildings, 6 special research buildings per faction, and alien lunar terrain with rivers, lava, alien trees, and ancient ruins', () => {
+    // 1. Verify 29 unique technologies (25 original + 2 new Tier 3 + 2 new Tier 4)
+    expect(Object.keys(TECH_UPGRADES).length).toBe(29);
 
     // 2. Verify 4 new universal buildings + 24 faction-exclusive special research buildings (6 per faction)
     expect(BUILDING_TEMPLATES[BuildingTypeId.FortifiedWall].isWall).toBe(true);
@@ -1232,17 +1337,8 @@ describe('GameSimulation (16 Teams, 4 Factions, 20m/20m Day-Night Cycle)', () =>
     }
   });
 
-  it('localizes all 120 units and 4 factions to Thai with 7 RTS voice categories and uses the 4 official uploaded faction portraits everywhere', () => {
+  it('localizes all 120 units and 4 factions with official faction portraits and zero legacy voice-acting data', () => {
     const thaiPattern = /[\u0E00-\u0E7F]/;
-    const all7Categories: RtsVoiceCategory[] = [
-      'ready',
-      'select',
-      'move',
-      'attack',
-      'defend',
-      'underFire',
-      'banter',
-    ];
     const expectedPortraits: Record<FactionId, string> = {
       [FactionId.NovaAlliance]: '/assets/aistudio/NEO_CORPS_376b5578.png',
       [FactionId.IronLegion]: '/assets/aistudio/IRON_REIGN_5178005f.png',
@@ -1256,7 +1352,7 @@ describe('GameSimulation (16 Teams, 4 Factions, 20m/20m Day-Night Cycle)', () =>
       FactionId.CrystalSyndicate,
     ];
 
-    // 1. All 4 factions have Thai names, official uploaded portraits, and 7 commander voice lines
+    // 1. All 4 factions have Thai names, official uploaded portraits, and zero voice-acting fields
     const basePortraitSet = new Set<string>();
     for (const fid of allFactions) {
       expect(FACTIONS[fid].name).toMatch(thaiPattern);
@@ -1269,18 +1365,17 @@ describe('GameSimulation (16 Teams, 4 Factions, 20m/20m Day-Night Cycle)', () =>
       expect(cmd.pilotPortraitSrc).toBe(expectedPortraits[fid]);
       expect(cmd.portraitFilterCss).toBe('none');
       expect(cmd.motionDna.mirrorX).toBe(false);
-      expect(cmd.voiceScript7.length).toBe(7);
-      for (const cat of all7Categories) {
-        expect(cmd.voiceLines[cat]).toMatch(thaiPattern);
-      }
+      expect('voiceLines' in cmd).toBe(false);
+      expect('voiceScript7' in cmd).toBe(false);
 
       const bld = getBuildingProfile(BuildingTypeId.CommandCore, fid);
       expect(bld.pilotPortraitSrc).toBe(expectedPortraits[fid]);
       expect(bld.portraitFilterCss).toBe('none');
+      expect('voiceLines' in bld).toBe(false);
     }
     expect(basePortraitSet.size).toBe(4);
 
-    // 2. All 120 faction units have Thai names, use their faction's uploaded portrait cleanly, and have all 7 Thai RTS voice categories
+    // 2. All 120 faction units have Thai names, official portraits, complete AAA specs, and zero voice lines
     expect(ALL_120_FACTION_UNITS.length).toBe(120);
     for (const clsId of ALL_120_FACTION_UNITS) {
       const tpl = UNIT_TEMPLATES[clsId];
@@ -1289,10 +1384,9 @@ describe('GameSimulation (16 Teams, 4 Factions, 20m/20m Day-Night Cycle)', () =>
       expect(profile.pilotPortraitSrc).toBe(expectedPortraits[profile.factionId]);
       expect(profile.portraitFilterCss).toBe('none');
       expect(profile.motionDna.mirrorX).toBe(false);
-      expect(profile.voiceScript7.length).toBe(7);
-      for (const cat of all7Categories) {
-        expect(profile.voiceLines[cat]).toMatch(thaiPattern);
-      }
+      expect('voiceLines' in profile).toBe(false);
+      expect('voiceScript7' in profile).toBe(false);
+      expect(profile.aaaSpec).toBeDefined();
     }
   });
 
@@ -1338,20 +1432,22 @@ describe('GameSimulation (16 Teams, 4 Factions, 20m/20m Day-Night Cycle)', () =>
     for (const sz of ['small', 'medium', 'large', 'building', 'ion'] as const) {
       expect(() => sfx.playExplosion(sz)).not.toThrow();
     }
+    for (const arch of ['infantry', 'vehicle', 'mech', 'aircraft', 'naval'] as const) {
+      for (const act of ['select', 'move', 'attack', 'ready'] as const) {
+        expect(() => sfx.playUnitActionSfx(arch, act)).not.toThrow();
+      }
+    }
     sfx.dispose();
   });
 
-  it('cycles 20 war tracks in shuffled order, generates new war tracks, and configures AI male/female voices + 4 faction loading heroes', () => {
+  it('cycles 20 war tracks sequentially without shuffle, generates new war tracks, and configures 4 AAA factions + SFX audio archetypes', () => {
     const player = new RtsMusicPlayer();
     expect(player.getTrackCount()).toBe(20);
-    const shuffleOrder = player.getShuffleOrder();
-    expect(shuffleOrder.length).toBe(20);
-    expect(new Set(shuffleOrder).size).toBe(20);
 
-    // Stepping through a full shuffled rotation visits all 20 unique war tracks
+    // Stepping through a full sequential rotation visits all 20 unique war tracks in order
     const visited = new Set<string>([player.getCurrentTrack().id]);
     for (let i = 0; i < 19; i++) {
-      const next = player.nextRandomTrack();
+      const next = player.nextTrack();
       visited.add(next.id);
     }
     expect(visited.size).toBe(20);
@@ -1362,11 +1458,12 @@ describe('GameSimulation (16 Teams, 4 Factions, 20m/20m Day-Night Cycle)', () =>
     expect(player.getTrackCount()).toBe(21);
     expect(player.getCurrentTrack().id).toBe(generated.id);
 
-    // 4-Faction distinct AAA Thai voice identities (Human / Robot / Sweet Female / Bold Female)
-    expect(FACTION_VOICE_IDENTITIES[FactionId.NovaAlliance].voiceStyle).toBe('human');
-    expect(FACTION_VOICE_IDENTITIES[FactionId.IronLegion].voiceStyle).toBe('robot');
-    expect(FACTION_VOICE_IDENTITIES[FactionId.PhantomOrder].voiceStyle).toBe('sweet_female');
-    expect(FACTION_VOICE_IDENTITIES[FactionId.CrystalSyndicate].voiceStyle).toBe('bold_female');
+    // 4-Faction canonical original identities (NEO CORPS / IRON REIGN / VOID SYNDICATE / TITAN FEDERATION)
+    expect(AAA_FACTION_PROFILE_LIST.length).toBe(4);
+    expect(AAA_FACTION_PROFILES[FactionId.NovaAlliance].factionNameEn).toBe('NEO CORPS');
+    expect(AAA_FACTION_PROFILES[FactionId.IronLegion].factionNameEn).toBe('IRON REIGN');
+    expect(AAA_FACTION_PROFILES[FactionId.PhantomOrder].factionNameEn).toBe('VOID SYNDICATE');
+    expect(AAA_FACTION_PROFILES[FactionId.CrystalSyndicate].factionNameEn).toBe('TITAN FEDERATION');
 
     // Loading screen hero portraits & menu key art cover all 4 factions
     expect(MAIN_MENU_KEYART_SRC).toContain('/src/assets/images/');
@@ -1379,117 +1476,92 @@ describe('GameSimulation (16 Teams, 4 Factions, 20m/20m Day-Night Cycle)', () =>
     const uniquePortraits = new Set(FACTION_LOADING_LIST.map((a) => a.portraitSrc));
     expect(uniquePortraits.size).toBe(4);
 
-    // All 4 factions x 15 RTS voice command events have Thai multi-variation banks
-    const thaiPattern = /[\u0E00-\u0E7F]/;
-    expect(ALL_15_RTS_VOICE_EVENTS.length).toBe(15);
+    // Pure Sound Effects unit audio archetype classification
+    expect(getUnitAudioArchetype(UnitClassId.NeonHarvester)).toBe('vehicle');
+    expect(getUnitAudioArchetype(UnitClassId.StealthCommando)).toBe('infantry');
+    expect(getUnitAudioArchetype(UnitClassId.VanguardWalker)).toBe('mech');
+    expect(getUnitAudioArchetype(UnitClassId.N07)).toBe('aircraft');
+    expect(getUnitAudioArchetype(UnitClassId.N12)).toBe('naval');
+    expect(getUnitAudioArchetype(UnitClassId.NF01)).toBe('infantry');
+
+    // Separate Voice / SFX / Music settings + Subtitles OFF by default (zero UI text clutter)
+    expect(DEFAULT_GAME_SETTINGS.voiceVolume).toBeGreaterThan(0);
+    expect(DEFAULT_GAME_SETTINGS.voiceMuted).toBe(false);
+    expect(DEFAULT_GAME_SETTINGS.showSubtitles).toBe(false);
+    expect(DEFAULT_GAME_SETTINGS.musicVolume).toBeGreaterThan(0);
+
+    // 4-Faction distinct Thai voice identities (Human / Robot / Sweet Female / Bold Female)
+    expect(FACTION_VOICE_PROFILES[FactionId.NovaAlliance].voiceStyle).toBe('human');
+    expect(FACTION_VOICE_PROFILES[FactionId.IronLegion].voiceStyle).toBe('robot');
+    expect(FACTION_VOICE_PROFILES[FactionId.PhantomOrder].voiceStyle).toBe('sweet_female');
+    expect(FACTION_VOICE_PROFILES[FactionId.CrystalSyndicate].voiceStyle).toBe('bold_female');
+
+    // 4 unit archetypes + 3 mixed acoustic modes (human / radio / ai_synth / pilot_radio)
+    expect(resolveUnitVoiceArchetype(UnitClassId.NF01)).toBe('infantry');
+    expect(resolveUnitVoiceArchetype(UnitClassId.AegisTank)).toBe('vehicle');
+    expect(resolveUnitVoiceArchetype(UnitClassId.VanguardWalker)).toBe('mech');
+    expect(resolveUnitVoiceArchetype(UnitClassId.N07)).toBe('aircraft');
+    expect(resolveVoiceAcousticMode(FactionId.NovaAlliance, 'infantry')).toBe('human');
+    expect(resolveVoiceAcousticMode(FactionId.NovaAlliance, 'vehicle')).toBe('radio');
+    expect(resolveVoiceAcousticMode(FactionId.NovaAlliance, 'mech')).toBe('ai_synth');
+    expect(resolveVoiceAcousticMode(FactionId.NovaAlliance, 'aircraft')).toBe('pilot_radio');
+    expect(resolveVoiceAcousticMode(FactionId.IronLegion, 'infantry')).toBe('ai_synth');
+
+    // All 4 factions × 15 RTS voice events populated with Thai lines
+    const thaiRe = /[\u0E00-\u0E7F]/;
+    expect(ALL_15_VOICE_EVENTS.length).toBe(15);
     for (const fid of [
       FactionId.NovaAlliance,
       FactionId.IronLegion,
       FactionId.PhantomOrder,
       FactionId.CrystalSyndicate,
     ]) {
-      for (const ev of ALL_15_RTS_VOICE_EVENTS) {
-        const lines = FACTION_15_EVENT_VOICE_BANK[fid][ev];
+      for (const ev of ALL_15_VOICE_EVENTS) {
+        const lines = FACTION_15_EVENT_LINES[fid][ev];
         expect(lines.length).toBeGreaterThanOrEqual(2);
-        lines.forEach((l) => expect(l).toMatch(thaiPattern));
+        lines.forEach((l) => expect(l).toMatch(thaiRe));
       }
     }
 
-    // Per-faction in-game unit Thai dubbing bank covers all 4 factions x 7 categories with distinct lines
-    const allCategories: RtsVoiceCategory[] = [
-      'ready',
-      'select',
-      'move',
-      'attack',
-      'defend',
-      'underFire',
-      'banter',
-    ];
-    const attackLines = new Set<string>();
-    for (const fid of [
-      FactionId.NovaAlliance,
-      FactionId.IronLegion,
-      FactionId.PhantomOrder,
-      FactionId.CrystalSyndicate,
-    ]) {
-      for (const cat of allCategories) {
-        const lines = FACTION_UNIT_BATTLE_DUB_BANK[fid][cat];
-        expect(lines.length).toBeGreaterThanOrEqual(2);
-        lines.forEach((l) => expect(l).toMatch(thaiPattern));
-      }
-      attackLines.add(FACTION_UNIT_BATTLE_DUB_BANK[fid].attack[0]);
-    }
-    expect(attackLines.size).toBe(4);
+    // WAV/OGG clip registration, anti-overlap cooldown, voice mute, and clean speaking-state transitions
+    const voice = new ThaiVoiceActingEngine();
+    voice.registerVoiceClip(`${FactionId.NovaAlliance}:attack_command`, '/audio/neocorps_attack.ogg');
+    expect(voice.getRegisteredClipCount()).toBe(1);
 
-    // Unit voice role & archetype acoustic mode classification
-    expect(getUnitVoiceRole(UnitClassId.NeonHarvester)).toBe('harvester');
-    expect(getUnitVoiceRole(UnitClassId.StealthCommando)).toBe('stealth');
-    expect(getUnitVoiceRole(UnitClassId.VanguardWalker)).toBe('mech');
-    expect(getUnitVoiceRole(UnitClassId.N07)).toBe('air');
-    expect(getUnitVoiceRole(UnitClassId.N12)).toBe('naval');
-    expect(getUnitVoiceRole(UnitClassId.NF01)).toBe('infantry');
-    expect(roleToUnitArchetype('infantry')).toBe('infantry');
-    expect(roleToUnitArchetype('tank')).toBe('vehicle');
-    expect(roleToUnitArchetype('mech')).toBe('mech');
-    expect(roleToUnitArchetype('air')).toBe('aircraft');
-    expect(resolveAcousticMode(FactionId.NovaAlliance, 'infantry')).toBe('human');
-    expect(resolveAcousticMode(FactionId.NovaAlliance, 'vehicle')).toBe('radio');
-    expect(resolveAcousticMode(FactionId.NovaAlliance, 'mech')).toBe('ai_synth');
-    expect(resolveAcousticMode(FactionId.NovaAlliance, 'aircraft')).toBe('pilot_radio');
-    expect(resolveAcousticMode(FactionId.IronLegion, 'infantry')).toBe('ai_synth');
+    const speakTransitions: boolean[] = [];
+    const emitted: string[] = [];
+    const unsubSpeak = voice.subscribeSpeaking((s) => speakTransitions.push(s));
+    const unsubSub = voice.subscribeSubtitle((p) => emitted.push(p.line));
 
-    // Triggering 15-event RTS voice emits subtitle payload & honors voice mute
-    const voiceEngine = new ThaiRtsVoiceEngine();
-    const captured: Array<{
-      factionId: FactionId;
-      event: string;
-      line: string;
-      acousticMode: string;
-    }> = [];
-    const unsub = voiceEngine.subscribe((ev) => {
-      captured.push({
-        factionId: ev.factionId,
-        event: ev.event,
-        line: ev.line,
-        acousticMode: ev.acousticMode,
-      });
-    });
-    voiceEngine.triggerVoiceEvent({
-      factionId: FactionId.IronLegion,
-      event: 'attack_command',
-      unitRole: 'mech',
-      force: true,
-    });
-    expect(captured.length).toBe(1);
-    expect(captured[0].factionId).toBe(FactionId.IronLegion);
-    expect(captured[0].event).toBe('attack_command');
-    expect(captured[0].acousticMode).toBe('ai_synth');
-    expect(captured[0].line).toMatch(thaiPattern);
+    expect(
+      voice.triggerVoice({
+        factionId: FactionId.IronLegion,
+        event: 'attack_command',
+        unitClassId: UnitClassId.VanguardWalker,
+        force: true,
+      }),
+    ).toBe(true);
+    expect(emitted.length).toBe(1);
+    expect(emitted[0]).toMatch(thaiRe);
+    expect(speakTransitions).toEqual([true, false]);
 
-    // Anti-overlap cooldown blocks immediate non-forced repeat
-    const spamBlocked = voiceEngine.triggerVoiceEvent({
-      factionId: FactionId.IronLegion,
-      event: 'attack_command',
-      unitRole: 'mech',
-      force: false,
-    });
-    expect(spamBlocked).toBe(false);
+    // Immediate non-forced duplicate event is blocked by anti-overlap cooldown
+    expect(
+      voice.triggerVoice({
+        factionId: FactionId.IronLegion,
+        event: 'attack_command',
+        unitClassId: UnitClassId.VanguardWalker,
+        force: false,
+      }),
+    ).toBe(false);
 
-    // Voice mute suppresses audio playback while keeping Thai subtitle events alive
-    expect(voiceEngine.isVoiceMuted()).toBe(false);
-    voiceEngine.setVoiceMuted(true);
-    expect(voiceEngine.isVoiceMuted()).toBe(true);
-    const subtitleEventOk = voiceEngine.triggerVoiceEvent({
-      factionId: FactionId.PhantomOrder,
-      event: 'critical_health',
-      unitRole: 'infantry',
-      force: true,
-    });
-    unsub();
-    expect(subtitleEventOk).toBe(true);
-    expect(captured.length).toBe(2);
-    expect(captured[1].event).toBe('critical_health');
-    expect(captured[1].factionId).toBe(FactionId.PhantomOrder);
+    // Audition helper works cleanly for all 4 factions
+    expect(voice.testVoice(FactionId.PhantomOrder, 'aircraft', 'unit_selected')).toBe(true);
+    expect(emitted.length).toBe(2);
+
+    unsubSpeak();
+    unsubSub();
+    voice.dispose();
   });
 
   it('enforces strict 4-resource roles (Credits for build/units, Data Core for tech/upgrades, Quantum Core + Nuclear Crystal for nukes/skills)', () => {
@@ -1528,6 +1600,7 @@ describe('GameSimulation (16 Teams, 4 Factions, 20m/20m Day-Night Cycle)', () =>
     // Build Barracks & WarFactory, wait for them to complete, then build ResearchLab
     const econ1 = (sim as unknown as { economies: Array<{ credits: number; dataCores: number }> }).economies[PLAYER_TEAM];
     econ1.credits = 5000;
+    econ1.dataCores = 300;
     const barracksSpot = findBuildSpot(BuildingTypeId.Barracks)!;
     expect(barracksSpot).not.toBeNull();
     expect(sim.placeBuilding(BuildingTypeId.Barracks, barracksSpot.col, barracksSpot.row, PLAYER_TEAM)).not.toBeNull();
@@ -1733,6 +1806,1434 @@ describe('GameSimulation (16 Teams, 4 Factions, 20m/20m Day-Night Cycle)', () =>
       expect(teams[i].colorHex).not.toBe(TEAM_PALETTE[chosenIdx].hex);
     }
   });
+
+  it('tracks Thai unit voice speaking state for music ducking and keeps SFX/Music controls bug-free', () => {
+    const sound = new SoundEngine();
+    sound.setMasterVolume(0.8);
+    sound.setSfxVolume(0.6);
+    expect(sound.getMasterVolume()).toBeCloseTo(0.8, 3);
+    expect(sound.getSfxVolume()).toBeCloseTo(0.6, 3);
+    expect(sound.isVoiceDucked()).toBe(false);
+    sound.setVoiceDucking(true);
+    expect(sound.isVoiceDucked()).toBe(true);
+    sound.setVoiceDucking(false);
+    expect(sound.isVoiceDucked()).toBe(false);
+
+    // Ensure UI & unit SFX foley calls stay safe in headless/non-DOM environments
+    expect(() => sound.playUiHover()).not.toThrow();
+    expect(() => sound.playSelect()).not.toThrow();
+    expect(() => sound.playMoveOrder()).not.toThrow();
+    expect(() => sound.playAttackOrder()).not.toThrow();
+    expect(() => sound.playUnitActionSfx('mech', 'attack')).not.toThrow();
+    sound.dispose();
+  });
+
+  it('tracks combat achievements & military medals across kills, streaks, destruction, nukes, promotions, and victories', () => {
+    expect(ACHIEVEMENT_DEFINITIONS.length).toBe(50);
+    const mgr = new CombatAchievementManager(false);
+    const unlockedIds: string[] = [];
+    const unsub = mgr.subscribeUnlocks((toast) => unlockedIds.push(toast.definition.id));
+
+    // 1. First Blood + 5-kill blitz streak within 10s
+    const t0 = 1_000_000;
+    for (let i = 0; i < 5; i++) {
+      mgr.processSimulationEvent(
+        {
+          type: 'unit_destroyed',
+          unitId: `enemy_${i}`,
+          classId: UnitClassId.AegisTank,
+          team: 1,
+          killerTeam: PLAYER_TEAM,
+          col: 12,
+          row: 12,
+        },
+        { playerFactionId: FactionId.NovaAlliance },
+        t0 + i * 1200,
+      );
+    }
+    expect(unlockedIds).toContain('first_blood');
+    expect(unlockedIds).toContain('kill_streak_5');
+    expect(mgr.getSnapshot().stats.vehiclesDestroyed).toBe(5);
+
+    // 2. Wall breaches + Nuclear launch + Heroic promotion
+    for (let w = 0; w < 6; w++) {
+      mgr.processSimulationEvent({
+        type: 'building_destroyed',
+        buildingId: `wall_${w}`,
+        typeId: BuildingTypeId.FortifiedWall,
+        team: 1,
+        killerTeam: PLAYER_TEAM,
+        col: 14 + w,
+        row: 14,
+        widthTiles: 1,
+        heightTiles: 1,
+        color: 0xff4455,
+      });
+    }
+    expect(unlockedIds).toContain('wall_breacher');
+
+    mgr.processSimulationEvent({
+      type: 'nuclear_detonation',
+      col: 20,
+      row: 20,
+      radius: 6,
+      team: PLAYER_TEAM,
+      factionId: FactionId.NovaAlliance,
+      color: 0x00f0ff,
+    });
+    expect(unlockedIds).toContain('nuclear_sovereign');
+
+    mgr.processSimulationEvent({
+      type: 'unit_promoted',
+      unitId: 'hero_1',
+      team: PLAYER_TEAM,
+      col: 10,
+      row: 10,
+      rank: VeterancyRank.Heroic,
+      kills: 10,
+    });
+    expect(unlockedIds).toContain('living_legend');
+
+    // 3. Victories with all 4 factions unlock First Victory + Grand Marshal
+    for (const fid of [
+      FactionId.NovaAlliance,
+      FactionId.IronLegion,
+      FactionId.PhantomOrder,
+      FactionId.CrystalSyndicate,
+    ]) {
+      mgr.processSimulationEvent(
+        { type: 'match_ended', outcome: MatchOutcome.Victory },
+        { playerFactionId: fid },
+      );
+    }
+    expect(unlockedIds).toContain('first_victory');
+    expect(unlockedIds).toContain('grand_marshal');
+
+    const snap = mgr.getSnapshot();
+    expect(snap.totalPoints).toBeGreaterThan(250);
+    expect(getCommanderRank(snap.totalPoints).en).not.toBe('Tactical Ensign');
+
+    // Reset clears stats and medals cleanly
+    mgr.resetProgress();
+    expect(mgr.getSnapshot().unlockedCount).toBe(0);
+    expect(mgr.getSnapshot().stats.totalKills).toBe(0);
+    unsub();
+  });
+
+  it('scales 5-tier AAA explosion specs, persistent fire parameters, wind vectors, and medal fanfare audio cleanly', () => {
+    const small = getExplosionTierSpec('small');
+    const med = getExplosionTierSpec('medium');
+    const large = getExplosionTierSpec('large');
+    const massive = getExplosionTierSpec('massive');
+    const nuke = getExplosionTierSpec('nuclear');
+
+    expect(small.shockwaveRadius).toBeLessThan(med.shockwaveRadius);
+    expect(med.shockwaveRadius).toBeLessThan(large.shockwaveRadius);
+    expect(large.shockwaveRadius).toBeLessThan(massive.shockwaveRadius);
+    expect(massive.shockwaveRadius).toBeLessThan(nuke.shockwaveRadius);
+
+    expect(small.persistentFireDuration).toBe(0);
+    expect(med.persistentFireDuration).toBeGreaterThan(0);
+    expect(large.allowFireSpread).toBe(true);
+    expect(nuke.lightIntensity).toBeGreaterThan(large.lightIntensity);
+
+    const calmWind = computeWindVector(4.2, 1.0);
+    const stormWind = computeWindVector(4.2, 2.2);
+    expect(stormWind.speed).toBeGreaterThan(calmWind.speed);
+    expect(Number.isFinite(stormWind.x)).toBe(true);
+    expect(Number.isFinite(stormWind.z)).toBe(true);
+
+    const sound = new SoundEngine();
+    expect(() => sound.playMedalUnlocked('bronze')).not.toThrow();
+    expect(() => sound.playMedalUnlocked('platinum')).not.toThrow();
+  });
+
+  it('delivers 4 distinct ultra-futuristic PBR faction identities and animates mechanical unit rigs across combat and movement modes', () => {
+    const allFactions = [
+      FactionId.NovaAlliance,
+      FactionId.IronLegion,
+      FactionId.PhantomOrder,
+      FactionId.CrystalSyndicate,
+    ];
+
+    // 1. All 4 factions must have distinct PBR surface kinds, silhouette archetypes, and armor palettes
+    const surfaceKinds = new Set(allFactions.map((f) => FACTION_ULTRA_STYLES[f].surfaceKind));
+    const silhouettes = new Set(allFactions.map((f) => FACTION_ULTRA_STYLES[f].silhouetteArch));
+    const primaryColors = new Set(allFactions.map((f) => FACTION_ULTRA_STYLES[f].primaryHex));
+    expect(surfaceKinds.size).toBe(4);
+    expect(silhouettes.size).toBe(4);
+    expect(primaryColors.size).toBe(4);
+
+    // 2. Verify ultra-futuristic modular rig attaches cleanly across Infantry, Vehicle, Walker, Aircraft, Naval, and Superweapon
+    const samples: Array<{ cls: UnitClassId; fac: FactionId }> = [
+      { cls: UnitClassId.NF01, fac: FactionId.NovaAlliance }, // Infantry
+      { cls: UnitClassId.AegisTank, fac: FactionId.IronLegion }, // Vehicle
+      { cls: UnitClassId.I05, fac: FactionId.IronLegion }, // Walker / Mech
+      { cls: UnitClassId.NovaInterceptor, fac: FactionId.NovaAlliance }, // Aircraft
+      { cls: UnitClassId.V12, fac: FactionId.PhantomOrder }, // Naval
+      { cls: UnitClassId.OrbitalDreadnought, fac: FactionId.CrystalSyndicate }, // Experimental / Superweapon
+    ];
+
+    for (const s of samples) {
+      const model = createUnitModel(s.cls, FACTIONS[s.fac].primaryColor, undefined, s.fac);
+      const rig = model.userData.ultraRig as UltraRigRuntime | undefined;
+      expect(rig).toBeDefined();
+      expect(rig!.factionId).toBe(s.fac);
+      expect(rig!.silhouetteArch).toBe(FACTION_ULTRA_STYLES[s.fac].silhouetteArch);
+      expect(rig!.reactorCores.length).toBeGreaterThanOrEqual(1);
+      expect(rig!.armorFlaps.length).toBe(2);
+      expect(rig!.thrusterCones.length).toBeGreaterThanOrEqual(1);
+
+      // Verify MeshPhysicalMaterial is present and shared geometries are marked sharedResource
+      let physicalMatCount = 0;
+      let sharedGeoCount = 0;
+      model.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          if (obj.geometry.userData?.sharedResource) sharedGeoCount++;
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const m of mats) {
+            if (m instanceof THREE.MeshPhysicalMaterial) physicalMatCount++;
+          }
+        }
+      });
+      expect(physicalMatCount).toBeGreaterThan(0);
+      expect(sharedGeoCount).toBeGreaterThan(0);
+    }
+
+    // 3. Verify smooth mechanical animation: combat deploy opens armor flaps, speeds up reactor, & movement ramps engine thrusters
+    const tank = createUnitModel(
+      UnitClassId.AegisTank,
+      FACTIONS[FactionId.NovaAlliance].primaryColor,
+      undefined,
+      FactionId.NovaAlliance,
+    );
+    const rig = tank.userData.ultraRig as UltraRigRuntime;
+    const flap0 = rig.armorFlaps[0];
+    const initialFlapAngle = flap0.pivot.rotation.z;
+    const initialReactorY = rig.reactorCores[0].rotation.y;
+
+    for (let i = 0; i < 20; i++) {
+      animateUltraUnitRig(tank, {
+        dt: 0.05,
+        timeSec: i * 0.05,
+        speed: 3.0,
+        isMoving: true,
+        isInCombat: true,
+        recoil: i === 5 ? 0.85 : 0.1,
+        turnRate: 0.35,
+        isSelected: true,
+        lodDetail: 'hero',
+      });
+    }
+
+    expect(rig.combatDeploy).toBeGreaterThan(0.8);
+    expect(rig.engineThrottle).toBeGreaterThan(0.75);
+    expect(Math.abs(flap0.pivot.rotation.z - flap0.combatAngle)).toBeLessThan(
+      Math.abs(initialFlapAngle - flap0.combatAngle),
+    );
+    expect(rig.reactorCores[0].rotation.y).toBeGreaterThan(initialReactorY);
+    expect(rig.thrusterCones[0].scale.z).toBeGreaterThan(0.7);
+    expect(Number.isFinite(rig.rigRoot.rotation.x)).toBe(true);
+    expect(Number.isFinite(rig.rigRoot.rotation.z)).toBe(true);
+
+    // Cool-down / shutdown returns combatDeploy & engineThrottle smoothly back toward idle
+    for (let i = 0; i < 40; i++) {
+      animateUltraUnitRig(tank, {
+        dt: 0.05,
+        timeSec: 1.0 + i * 0.05,
+        speed: 0,
+        isMoving: false,
+        isInCombat: false,
+        recoil: 0,
+        lodDetail: i % 2 === 0 ? 'medium' : 'far',
+      });
+    }
+    expect(rig.combatDeploy).toBeLessThan(0.15);
+    expect(rig.engineThrottle).toBeLessThan(0.35);
+  });
+
+  it('provides AAA World Environment overhaul: 7 dynamic weather states, 5-tier PC quality scalability, PBR terrain/water/foliage shaders, vehicle tracks, volumetric atmosphere, and biome ambient audio', () => {
+    // 1. Verify all 7 weather types & biome-authentic storm picker
+    expect(WEATHER_CYCLE_ORDER.length).toBe(7);
+    for (const wt of WEATHER_CYCLE_ORDER) {
+      const cfg = WEATHER_CONFIGS[wt];
+      expect(cfg).toBeDefined();
+      expect(cfg.windMultiplier).toBeGreaterThan(0);
+      expect(cfg.targetWetness).toBeGreaterThanOrEqual(0);
+      expect(cfg.targetWetness).toBeLessThanOrEqual(1);
+    }
+    expect(WEATHER_CONFIGS[WeatherType.NeonAcidRain].targetWetness).toBeGreaterThan(0.8);
+    expect(WEATHER_CONFIGS[WeatherType.Sandstorm].windMultiplier).toBeGreaterThan(2.0);
+    expect(WEATHER_CONFIGS[WeatherType.Blizzard].windMultiplier).toBeGreaterThan(2.0);
+
+    const frozenPicks = new Set<WeatherType>();
+    const desertPicks = new Set<WeatherType>();
+    const volcanicPicks = new Set<WeatherType>();
+    for (let i = 0; i < 25; i++) {
+      const r = i / 25;
+      frozenPicks.add(pickNextStormWeather(BiomeId.FrozenSector, true, r));
+      desertPicks.add(pickNextStormWeather(BiomeId.DesertWasteland, true, r));
+      volcanicPicks.add(pickNextStormWeather(BiomeId.UndergroundBase, false, r));
+    }
+    expect(frozenPicks.has(WeatherType.Blizzard)).toBe(true);
+    expect(desertPicks.has(WeatherType.Sandstorm)).toBe(true);
+    expect(volcanicPicks.has(WeatherType.VolcanicAsh)).toBe(true);
+
+    // 2. Verify all 5 PC Graphics Quality Presets & monotonic scalability budgets
+    const presets: GraphicsQualityPreset[] = ['low', 'medium', 'high', 'ultra', 'cinematic'];
+    const profiles = presets.map((preset) => {
+      const patch = QUALITY_PRESET_PATCHES[preset];
+      expect(patch).toBeDefined();
+      return resolveWorldScalabilityProfile({ ...DEFAULT_GAME_SETTINGS, ...patch }, false);
+    });
+    for (let i = 1; i < profiles.length; i++) {
+      expect(profiles[i].maxVehicleTracks).toBeGreaterThan(profiles[i - 1].maxVehicleTracks);
+      expect(profiles[i].lodHeroDist).toBeGreaterThan(profiles[i - 1].lodHeroDist);
+      expect(profiles[i].shadowMapSize).toBeGreaterThanOrEqual(profiles[i - 1].shadowMapSize);
+      expect(profiles[i].maxDpr).toBeGreaterThan(profiles[i - 1].maxDpr);
+    }
+    expect(profiles[0].maxVehicleTracks).toBe(0);
+    expect(profiles[4].shadowMapSize).toBe(4096);
+
+    // 3. Verify PBR terrain wet-surface shader, animated water material, and wind-reactive foliage shader
+    const terrainMat = new THREE.MeshStandardMaterial({ color: 0x556655 });
+    enhanceTerrainMaterialWithWorldShader(terrainMat);
+    expect(terrainMat.customProgramCacheKey?.()).toContain('neon_world_pbr_terrain');
+    terrainMat.dispose();
+
+    const waterMat = createAnimatedWaterMaterial('earth');
+    expect(waterMat).toBeInstanceOf(THREE.MeshPhysicalMaterial);
+    expect(waterMat.customProgramCacheKey?.()).toContain('neon_animated_water_earth');
+    waterMat.dispose();
+
+    const foliageMat = new THREE.MeshStandardMaterial({ color: 0x336633 });
+    enhanceFoliageMaterialWithWind(foliageMat, 0.25);
+    expect(foliageMat.customProgramCacheKey?.()).toContain('neon_wind_foliage_25');
+    foliageMat.dispose();
+
+    // 4. Verify GPU VehicleTrackSystem ring buffer & VolumetricAtmosphereRig in headless Node
+    const tracks = new VehicleTrackSystem(32);
+    tracks.setBiomeTint('snow');
+    tracks.setEnabledAndLimit(true, 16);
+    tracks.stampTrack(10, 12, Math.PI * 0.25, 0.9);
+    tracks.stampTrack(10.8, 12.8, Math.PI * 0.25, 0.9);
+    const stampedMatrix = new THREE.Matrix4();
+    tracks.mesh.getMatrixAt(0, stampedMatrix);
+    const stampedPos = new THREE.Vector3().setFromMatrixPosition(stampedMatrix);
+    expect(stampedPos.x).toBeCloseTo(10, 2);
+    expect(stampedPos.z).toBeCloseTo(12, 2);
+    tracks.clear();
+    tracks.mesh.getMatrixAt(0, stampedMatrix);
+    expect(new THREE.Vector3().setFromMatrixPosition(stampedMatrix).y).toBeLessThan(-50);
+    tracks.dispose();
+
+    const atmo = new VolumetricAtmosphereRig();
+    atmo.update(24, 24, 0xffe0b0, 0.85, 0.2, true);
+    expect(atmo.group.visible).toBe(true);
+    expect(atmo.group.position.x).toBe(24);
+    atmo.update(24, 24, 0xffe0b0, 0.85, 0.2, false);
+    expect(atmo.group.visible).toBe(false);
+    atmo.dispose();
+
+    // 5. Verify Environmental Ambience Audio API is headless-Node safe across biomes & weather
+    const sound = new SoundEngine();
+    expect(() => {
+      sound.setAmbientVolume(0.42);
+      sound.updateEnvironmentAmbience('snow', WeatherType.Blizzard, 0.9, 0.8);
+      sound.updateEnvironmentAmbience('sand', WeatherType.Sandstorm, 0.85, 0.9);
+      sound.updateEnvironmentAmbience('cavern', WeatherType.VolcanicAsh, 0.8, 0.2);
+      sound.stopEnvironmentAmbience();
+    }).not.toThrow();
+  });
+
+  it('supports clicking enemy units & buildings to inspect live hostile profiles and defines 4 distinct per-faction high-tech Battle HUD themes', () => {
+    const sim = new GameSimulation({
+      mapSizeId: MapSizeId.Small,
+      biomeId: BiomeId.NeonCity,
+      teamCount: 2,
+      playerFactionId: FactionId.NovaAlliance,
+      aiFactionMode: FactionId.IronLegion,
+    });
+
+    const friendlyUnit = sim.getUnitsForTeam(PLAYER_TEAM)[0]!;
+    const friendlyCore = sim.getBuildingsForTeam(PLAYER_TEAM)[0]!;
+    const enemyUnit = sim.getUnitsForTeam(1)[0]!;
+    const enemyCore = sim.getBuildingsForTeam(1)[0]!;
+
+    // Reject inspecting friendly entities as hostile
+    expect(sim.inspectEnemyUnit(friendlyUnit.id)).toBe(false);
+    expect(sim.inspectEnemyBuilding(friendlyCore.id)).toBe(false);
+    expect(sim.getSnapshot().inspectedEnemyUnitId).toBeNull();
+    expect(sim.getSnapshot().inspectedEnemyBuildingId).toBeNull();
+
+    // Inspecting an enemy unit clears friendly selection & exposes inspectedEnemyUnitId
+    sim.selectUnits([friendlyUnit.id]);
+    expect(sim.inspectEnemyUnit(enemyUnit.id)).toBe(true);
+    let snap = sim.getSnapshot();
+    expect(snap.inspectedEnemyUnitId).toBe(enemyUnit.id);
+    expect(snap.inspectedEnemyBuildingId).toBeNull();
+    expect(snap.units.some((u) => u.selected)).toBe(false);
+
+    // Switching to inspect an enemy building replaces inspectedEnemyUnitId
+    expect(sim.inspectEnemyBuilding(enemyCore.id)).toBe(true);
+    snap = sim.getSnapshot();
+    expect(snap.inspectedEnemyUnitId).toBeNull();
+    expect(snap.inspectedEnemyBuildingId).toBe(enemyCore.id);
+
+    // Selecting a friendly unit or building clears enemy inspection cleanly
+    sim.selectUnits([friendlyUnit.id]);
+    snap = sim.getSnapshot();
+    expect(snap.inspectedEnemyUnitId).toBeNull();
+    expect(snap.inspectedEnemyBuildingId).toBeNull();
+
+    // ClearSelection also clears enemy inspection cleanly
+    expect(sim.inspectEnemyUnit(enemyUnit.id)).toBe(true);
+    sim.clearSelection();
+    snap = sim.getSnapshot();
+    expect(snap.inspectedEnemyUnitId).toBeNull();
+    expect(snap.inspectedEnemyBuildingId).toBeNull();
+
+    // All 4 factions must have completely distinct Battle HUD graphic tech themes
+    const allFactions = [
+      FactionId.NovaAlliance,
+      FactionId.IronLegion,
+      FactionId.PhantomOrder,
+      FactionId.CrystalSyndicate,
+    ];
+    const motifs = new Set(allFactions.map((f) => FACTION_HUD_THEMES[f].techMotif));
+    const accents = new Set(allFactions.map((f) => FACTION_HUD_THEMES[f].accentHex));
+    const cssClasses = new Set(allFactions.map((f) => FACTION_HUD_THEMES[f].cssClass));
+    const codeTags = new Set(allFactions.map((f) => FACTION_HUD_THEMES[f].codeTag));
+    expect(motifs.size).toBe(4);
+    expect(accents.size).toBe(4);
+    expect(cssClasses.size).toBe(4);
+    expect(codeTags.size).toBe(4);
+  });
+
+  it('implements AAA Futuristic Military Health Bar colors, severity transitions, smooth damage depletion, faction materials, resolution scaling, and GPU instanced batching', () => {
+    // 1. Exact affiliation hex colors
+    expect(HEALTH_BAR_AFFILIATION_COLORS.player.hex).toBe('#00CFFF');
+    expect(HEALTH_BAR_AFFILIATION_COLORS.enemy.hex).toBe('#FF303F');
+    expect(HEALTH_BAR_AFFILIATION_COLORS.ally.hex).toBe('#39F58A');
+    expect(HEALTH_BAR_AFFILIATION_COLORS.neutral.hex).toBe('#FFD34E');
+
+    // 2. Health severity thresholds: Normal (>=55%), Damaged (25-55%), Critical (<25%)
+    expect(CRITICAL_HP_THRESHOLD).toBe(0.25);
+    expect(DAMAGED_HP_THRESHOLD).toBe(0.55);
+    expect(getHealthSeverity(0.85)).toBe('normal');
+    expect(getHealthSeverity(0.42)).toBe('damaged');
+    expect(getHealthSeverity(0.24)).toBe('critical');
+
+    const normalPlayer = resolveHealthBarColors('player', 0.9);
+    const damagedPlayer = resolveHealthBarColors('player', 0.4);
+    const criticalPlayer = resolveHealthBarColors('player', 0.15);
+    expect(normalPlayer.fillStartHex).toBe('#00CFFF');
+    expect(normalPlayer.isCritical).toBe(false);
+    expect(damagedPlayer.severity).toBe('damaged');
+    expect(damagedPlayer.fillStartHex).not.toBe(normalPlayer.fillStartHex);
+    expect(criticalPlayer.severity).toBe('critical');
+    expect(criticalPlayer.isCritical).toBe(true);
+
+    // 3. Smooth animated health depletion & damage feedback
+    const anim = createHealthBarAnimState(1.0, 1.0);
+    // Apply sudden 40% HP hit & 50% shield hit
+    stepHealthBarAnimState(anim, 0.6, 0.5, 0.05);
+    expect(anim.damageFlash).toBeGreaterThan(0.5);
+    expect(anim.recentDamageTimer).toBeGreaterThan(2.5);
+    expect(anim.displayHp).toBeGreaterThan(0.6); // Smooth lag trail remains above target
+    expect(anim.displayShield).toBeGreaterThan(0.5);
+
+    // Advance time until trail settles smoothly to target HP
+    for (let i = 0; i < 60; i++) {
+      stepHealthBarAnimState(anim, 0.6, 0.5, 0.05);
+    }
+    expect(anim.displayHp).toBeCloseTo(0.6, 2);
+    expect(anim.displayShield).toBeCloseTo(0.5, 2);
+    expect(anim.damageFlash).toBeLessThan(0.05);
+
+    // 4. All 4 factions have distinct material trims & shader styles
+    const factionIds = [
+      FactionId.NovaAlliance,
+      FactionId.IronLegion,
+      FactionId.PhantomOrder,
+      FactionId.CrystalSyndicate,
+    ];
+    const styleIndices = new Set(factionIds.map((f) => FACTION_HEALTH_BAR_MATERIALS[f].styleIndex));
+    const frameTrims = new Set(factionIds.map((f) => FACTION_HEALTH_BAR_MATERIALS[f].frameTrimHex));
+    expect(styleIndices.size).toBe(4);
+    expect(frameTrims.size).toBe(4);
+
+    // 5. Resolution scaling across 1080p, 1440p, and 4K (2160p) + proportional unit/building sizing
+    const scale1080 = computeResolutionScaleFactor(1080, 1.0);
+    const scale1440 = computeResolutionScaleFactor(1440, 1.0);
+    const scale4K = computeResolutionScaleFactor(2160, 1.0);
+    expect(scale1080).toBeGreaterThan(0.8);
+    expect(scale1440).toBeGreaterThan(scale1080);
+    expect(scale4K).toBeGreaterThan(scale1440);
+
+    const infantrySize = getUnitHealthBarSizing(UnitClassId.N01);
+    const titanSize = getUnitHealthBarSizing(UnitClassId.N15);
+    const hqTpl = BUILDING_TEMPLATES[BuildingTypeId.CommandCore];
+    const hqSize = getBuildingHealthBarSizing(hqTpl.widthTiles, hqTpl.isWall);
+    expect(titanSize.width).toBeGreaterThan(infantrySize.width);
+    expect(hqSize.width).toBeGreaterThan(infantrySize.width);
+
+    // 6. Single-draw-call GPU InstancedMesh batching for large 300+ army battlefields
+    const barSystem = new AaaHealthBarSystem(512);
+    const camQuat = new THREE.Quaternion();
+    barSystem.beginFrame(1.25);
+    for (let i = 0; i < 300; i++) {
+      const aff = i % 4 === 0 ? 'player' : i % 4 === 1 ? 'enemy' : i % 4 === 2 ? 'ally' : 'neutral';
+      const fac = factionIds[i % 4];
+      barSystem.submit(
+        {
+          x: (i % 20) * 2.5,
+          y: 1.8,
+          z: Math.floor(i / 20) * 2.5,
+          width: 1.5,
+          height: 0.34,
+          hpRatio: i % 5 === 0 ? 0.18 : 0.85,
+          trailHpRatio: 0.9,
+          shieldRatio: 0.65,
+          trailShieldRatio: 0.72,
+          hasShield: i % 2 === 0,
+          affiliation: aff,
+          factionId: fac,
+          damageFlash: i % 5 === 0 ? 0.8 : 0,
+          isHighlighted: i === 0 || i === 1,
+          segments: 6,
+        },
+        camQuat,
+        scale1440,
+      );
+    }
+    barSystem.endFrame();
+    expect(barSystem.getActiveCount()).toBe(300);
+    expect(barSystem.mesh.count).toBe(300);
+    barSystem.dispose();
+  });
+
+  it('computes Red Alert-style vertical power column telemetry across optimal, tight, and low-power states', () => {
+    const optimal = computeRedAlertPowerMetrics(160, 80, false);
+    expect(optimal.status).toBe('optimal');
+    expect(optimal.netPower).toBe(80);
+    expect(optimal.activeSegments).toBeGreaterThan(optimal.consumedSegment);
+    expect(optimal.activeSegments).toBeLessThanOrEqual(RA_POWER_SEGMENT_COUNT);
+
+    const tight = computeRedAlertPowerMetrics(100, 90, false);
+    expect(tight.status).toBe('tight');
+    expect(tight.netPower).toBe(10);
+
+    const lowPower = computeRedAlertPowerMetrics(60, 120, true);
+    expect(lowPower.status).toBe('low_power');
+    expect(lowPower.netPower).toBe(-60);
+    expect(lowPower.consumedSegment).toBeGreaterThan(lowPower.activeSegments);
+  });
+
+  it('provides 29 technologies across Tier 1–4 with 29 unique schematic graphics, plus 120/120 unique Thai unit voice scripts and 120/120 unique unit portraits', () => {
+    // 1. Verify 29 technologies with new Tier 3 (+2) and Tier 4 (+2)
+    expect(TECH_UPGRADE_LIST.length).toBe(29);
+    const tier3Techs = TECH_UPGRADE_LIST.filter((t) => t.tier === 3);
+    const tier4Techs = TECH_UPGRADE_LIST.filter((t) => t.tier === 4);
+    expect(tier3Techs.length).toBe(8);
+    expect(tier4Techs.length).toBe(2);
+    expect(TECH_UPGRADES[TechUpgradeId.HyperVelocitySabot].tier).toBe(3);
+    expect(TECH_UPGRADES[TechUpgradeId.CryoPhaseShielding].tier).toBe(3);
+    expect(TECH_UPGRADES[TechUpgradeId.SingularityOverlordProtocol].tier).toBe(4);
+    expect(TECH_UPGRADES[TechUpgradeId.OmegaAegisAscension].tier).toBe(4);
+    expect(getTechDataCoreCost(TECH_UPGRADES[TechUpgradeId.SingularityOverlordProtocol])).toBeGreaterThan(
+      getTechDataCoreCost(TECH_UPGRADES[TechUpgradeId.PlasmaSuperheating]),
+    );
+
+    // 2. Verify all 29 technologies have 100% unique graphic motifs (zero duplicate graphics)
+    const motifSet = new Set<string>();
+    const labelSet = new Set<string>();
+    for (const tech of TECH_UPGRADE_LIST) {
+      const spec = TECH_GRAPHIC_SPECS[tech.id];
+      expect(spec).toBeDefined();
+      motifSet.add(spec.motifKey);
+      labelSet.add(spec.labelEn);
+    }
+    expect(motifSet.size).toBe(29);
+    expect(labelSet.size).toBe(29);
+
+    // 3. Verify all 120 faction units have 120/120 unique AAA unit IDs, mesh paths, & 2D portrait fingerprints
+    const uniqueUnitIds = new Set<string>();
+    const uniqueMeshPaths = new Set<string>();
+    const portraitFingerprints = new Set<string>();
+
+    for (const unitId of ALL_120_FACTION_UNITS) {
+      const profile = getUnitProfile(unitId);
+      const aaa = getAaaUnitProfile(unitId, profile.factionId);
+      const portraitDna = getUniqueUnitPortraitDNA(unitId, profile.factionId);
+      uniqueUnitIds.add(aaa.unitIdentity.id);
+      uniqueMeshPaths.add(aaa.model3D.meshAssetPath);
+      portraitFingerprints.add(portraitDna.fingerprint);
+    }
+
+    expect(uniqueUnitIds.size).toBe(120);
+    expect(uniqueMeshPaths.size).toBe(120);
+    expect(portraitFingerprints.size).toBe(120);
+  });
+
+  it('implements the complete 18-section AAA Unit Profile Overhaul across all 4 factions & 120 units with 2D illustrated portraits and zero voice acting', () => {
+    const allFactions = [
+      FactionId.NovaAlliance,
+      FactionId.IronLegion,
+      FactionId.PhantomOrder,
+      FactionId.CrystalSyndicate,
+    ];
+
+    // 1. All 4 factions have distinct power bar visual themes & distinct AAA architectural profiles
+    const badges = new Set(allFactions.map((f) => FACTION_POWER_BAR_THEMES[f].shortBadgeTh));
+    const coreTitles = new Set(allFactions.map((f) => FACTION_POWER_BAR_THEMES[f].coreTitleTh));
+    const borders = new Set(allFactions.map((f) => FACTION_POWER_BAR_THEMES[f].frameBorder));
+    const cellGrads = new Set(allFactions.map((f) => FACTION_POWER_BAR_THEMES[f].cellMidGrad));
+    const factionNames = new Set(allFactions.map((f) => AAA_FACTION_PROFILES[f].factionNameEn));
+    const shaderPaths = new Set(allFactions.map((f) => AAA_FACTION_PROFILES[f].masterShaderPath));
+    expect(badges.size).toBe(4);
+    expect(coreTitles.size).toBe(4);
+    expect(borders.size).toBe(4);
+    expect(cellGrads.size).toBe(4);
+    expect(factionNames.size).toBe(4);
+    expect(shaderPaths.size).toBe(4);
+
+    // 2. Verify all 18 standardized AAA Unit Profile sections on all 120 units + 2D illustrated portraits
+    const subjectTypes = new Set<string>();
+    const factionCounts: Record<string, number> = {};
+    for (const unitId of ALL_120_FACTION_UNITS) {
+      const profile = getUnitProfile(unitId);
+      const spec = getAaaUnitProfile(unitId, profile.factionId);
+
+      // Zero voice-acting fields remain
+      expect('voiceLines' in profile).toBe(false);
+      expect('voiceScript7' in profile).toBe(false);
+
+      // All 18 standardized AAA sections populated and valid
+      expect(spec.unitIdentity.id).toBe(unitId);
+      expect(spec.factionIdentity.factionId).toBe(profile.factionId);
+      expect(spec.unitCategory.labelTh.length).toBeGreaterThan(0);
+      expect(spec.unitClass.classId).toBe(unitId);
+      expect(spec.model3D.triangleBudget).toBeGreaterThan(0);
+      expect(spec.textures.albedoMap).toContain('/Game/Textures/');
+      expect(spec.pbrMaterials.metallic).toBeGreaterThanOrEqual(0);
+      expect(spec.pbrMaterials.roughness).toBeGreaterThan(0);
+      expect(spec.weaponConfiguration.primaryWeaponName.length).toBeGreaterThan(0);
+      expect(spec.animationBlueprint.states.length).toBeGreaterThanOrEqual(5);
+      expect(spec.combatStatistics.maxHp).toBeGreaterThan(0);
+      expect(spec.activeAbilities.length).toBeGreaterThanOrEqual(1);
+      expect(spec.passiveAbilities.length).toBeGreaterThanOrEqual(1);
+      expect(spec.visualEffects.niagaraSystemPath).toContain('/Game/VFX/');
+      expect(spec.soundEffects.sfxBankId).toContain('SFX_');
+      expect(spec.portraitAndIcon.artStyle).toBe('2d_illustrated');
+      expect(spec.upgradeConfiguration.compatibleTechIds.length).toBeGreaterThanOrEqual(1);
+      expect(spec.productionRequirements.creditCost).toBeGreaterThan(0);
+      expect(spec.unitDescription.summaryTh.length).toBeGreaterThan(10);
+
+      factionCounts[spec.factionIdentity.factionNameEn] =
+        (factionCounts[spec.factionIdentity.factionNameEn] ?? 0) + 1;
+
+      const dna = getUniqueUnitPortraitDNA(unitId, profile.factionId);
+      expect(dna.artStyle).toBe('2d_illustrated');
+      subjectTypes.add(dna.subjectType);
+    }
+
+    expect(factionCounts['NEO CORPS']).toBe(30);
+    expect(factionCounts['IRON REIGN']).toBe(30);
+    expect(factionCounts['VOID SYNDICATE']).toBe(30);
+    expect(factionCounts['TITAN FEDERATION']).toBe(30);
+
+    expect(subjectTypes.has('infantry_trooper')).toBe(true);
+    expect(subjectTypes.has('armor_commander')).toBe(true);
+    expect(subjectTypes.has('mech_pilot')).toBe(true);
+    expect(subjectTypes.has('air_ace')).toBe(true);
+    expect(subjectTypes.has('naval_captain')).toBe(true);
+    expect(subjectTypes.has('bio_cyber_unit')).toBe(true);
+  });
+
+  it('delivers the AAA Unit Profile & Character Presentation System across 4 canonical factions, 10 unit categories, veteran levels, upgrade comparisons, and UE5 blueprints', () => {
+    // 1. All 4 canonical faction visual identities & commanders
+    expect(FACTION_PRESENTATION_LIST.length).toBe(4);
+    expect(FACTION_PRESENTATION_THEMES[FactionId.NovaAlliance].nameEn).toBe('NEO CORPS');
+    expect(FACTION_PRESENTATION_THEMES[FactionId.NovaAlliance].commanderNameTh).toBe(
+      'ผู้บัญชาการ เร็น วอล์กเกอร์',
+    );
+    expect(FACTION_PRESENTATION_THEMES[FactionId.IronLegion].nameEn).toBe('IRON REIGN');
+    expect(FACTION_PRESENTATION_THEMES[FactionId.IronLegion].commanderNameTh).toBe(
+      'จอมพล เดรโก ไอรอนคลอว์',
+    );
+    expect(FACTION_PRESENTATION_THEMES[FactionId.PhantomOrder].nameEn).toBe('VOID SYNDICATE');
+    expect(FACTION_PRESENTATION_THEMES[FactionId.PhantomOrder].commanderNameTh).toBe(
+      'ราชินีแห่งเงา น็อกซ์ เอคลิปส์',
+    );
+    expect(FACTION_PRESENTATION_THEMES[FactionId.CrystalSyndicate].nameEn).toBe('TITAN FEDERATION');
+    expect(FACTION_PRESENTATION_THEMES[FactionId.CrystalSyndicate].commanderNameTh).toBe(
+      'จอมทัพหญิง ออโรร่า ไททัน',
+    );
+
+    const uniqueEmissives = new Set(FACTION_PRESENTATION_LIST.map((f) => f.emissiveHex));
+    expect(uniqueEmissives.size).toBe(4);
+
+    // 2. All 10 required Unit Categories populated across the roster
+    const tenCategories = PRESENTATION_UNIT_CATEGORIES.filter((c) => c.id !== 'all');
+    expect(tenCategories.length).toBe(10);
+    for (const cat of tenCategories) {
+      const unitsInCat = getRosterForFactionAndCategory('all', cat.id);
+      expect(unitsInCat.length).toBeGreaterThan(0);
+    }
+    expect(resolvePresentationCategory(UnitClassId.N15)).toBe('commanders');
+    expect(resolvePresentationCategory(UnitClassId.N01)).toBe('tanks');
+    expect(resolvePresentationCategory(UnitClassId.N05)).toBe('mechs');
+    expect(resolvePresentationCategory(UnitClassId.N06)).toBe('artillery');
+    expect(resolvePresentationCategory(UnitClassId.N10)).toBe('drones');
+
+    // 3. Veteran levels (Lv.1..4) & interactive Research Upgrade stat comparison deltas
+    expect(VETERAN_LEVELS.length).toBe(4);
+    const spec = getAaaUnitProfile(UnitClassId.N01, FactionId.NovaAlliance);
+    const baseCmp = computeUnitStatComparison(UnitClassId.N01, FactionId.NovaAlliance, 1, []);
+    expect(baseCmp.delta.hp).toBe(0);
+    expect(baseCmp.delta.damage).toBe(0);
+
+    const upgradedCmp = computeUnitStatComparison(
+      UnitClassId.N01,
+      FactionId.NovaAlliance,
+      4,
+      spec.upgradeConfiguration.compatibleTechIds,
+    );
+    expect(upgradedCmp.upgraded.hp).toBeGreaterThan(baseCmp.base.hp);
+    expect(upgradedCmp.upgraded.damage).toBeGreaterThan(baseCmp.base.damage);
+    expect(upgradedCmp.upgraded.armor).toBeGreaterThan(baseCmp.base.armor);
+    expect(upgradedCmp.delta.dps).toBeGreaterThan(0);
+
+    // 4. Equipment loadout, sample showcase profiles & UE5 Architecture deliverables
+    const loadout = getUnitEquipmentLoadout(UnitClassId.N01, FactionId.NovaAlliance);
+    expect(loadout.length).toBe(4);
+    const samples = getSampleShowcaseProfiles();
+    expect(samples.length).toBe(4);
+    expect(UE5_UNIT_PROFILE_DELIVERABLE.uiHierarchy.length).toBe(6);
+    expect(UE5_UNIT_PROFILE_DELIVERABLE.cppDataAssetCode).toContain('UUnitProfileDataAsset');
+    expect(UE5_UNIT_PROFILE_DELIVERABLE.cppPortraitStudioCode).toContain('USceneCaptureComponent2D');
+    expect(UE5_UNIT_PROFILE_DELIVERABLE.integrationSteps.length).toBe(4);
+  });
+
+  it('implements realistic PBR military lighting defaults, 5-level power grid multipliers, 4-faction Tier I-III nuclear reactors, and 3D dynamic harvester mineral cargo', () => {
+    // 1. Realistic Sci-Fi Military PBR lighting defaults (reduced glow/bloom, dedicated user lighting controls)
+    expect(DEFAULT_GAME_SETTINGS.bloomIntensity).toBeLessThanOrEqual(0.2);
+    expect(DEFAULT_GAME_SETTINGS.unitEmissiveScale).toBeGreaterThan(0);
+    expect(DEFAULT_GAME_SETTINGS.rimLightIntensity).toBeGreaterThan(0);
+    expect(DEFAULT_GAME_SETTINGS.vfxGlowScale).toBeGreaterThan(0);
+
+    // 2. Five-Level Power Grid hard-capped gameplay multipliers (Deficit 0.5x .. Overdrive 1.3x)
+    const lv1 = computePowerGridState({
+      generated: 40,
+      consumed: 100,
+      storage: 0,
+      storageMax: 200,
+      reactorCount: 1,
+      maxReactorTier: 1,
+    });
+    expect(lv1.level).toBe(1);
+    expect(lv1.isDeficit).toBe(true);
+    expect(lv1.productionMultiplier).toBe(0.5);
+    expect(lv1.constructionMultiplier).toBe(0.5);
+
+    const lv2 = computePowerGridState({
+      generated: 110,
+      consumed: 100,
+      storage: 0,
+      storageMax: 200,
+      reactorCount: 1,
+      maxReactorTier: 1,
+    });
+    expect(lv2.level).toBe(2);
+    expect(lv2.productionMultiplier).toBe(1.0);
+    expect(lv2.constructionMultiplier).toBe(1.0);
+
+    const lv3 = computePowerGridState({
+      generated: 145,
+      consumed: 100,
+      storage: 0,
+      storageMax: 200,
+      reactorCount: 2,
+      maxReactorTier: 1,
+    });
+    expect(lv3.level).toBe(3);
+    expect(lv3.productionMultiplier).toBe(1.1);
+
+    const lv4 = computePowerGridState({
+      generated: 195,
+      consumed: 100,
+      storage: 0,
+      storageMax: 200,
+      reactorCount: 2,
+      maxReactorTier: 2,
+    });
+    expect(lv4.level).toBe(4);
+    expect(lv4.productionMultiplier).toBe(1.2);
+    expect(lv4.constructionMultiplier).toBe(1.2);
+
+    const lv5 = computePowerGridState({
+      generated: 260,
+      consumed: 100,
+      storage: 200,
+      storageMax: 200,
+      reactorCount: 3,
+      maxReactorTier: 3,
+    });
+    expect(lv5.level).toBe(5);
+    expect(lv5.isOverdrive).toBe(true);
+    expect(lv5.productionMultiplier).toBe(1.3);
+    expect(lv5.constructionMultiplier).toBe(1.3);
+    expect(lv5.repairMultiplier).toBe(1.3);
+
+    // Reserve battery sustains Lv.2 Normal temporarily even when generation < consumption
+    const lvReserve = computePowerGridState({
+      generated: 40,
+      consumed: 100,
+      storage: 80,
+      storageMax: 200,
+      reactorCount: 1,
+      maxReactorTier: 1,
+    });
+    expect(lvReserve.level).toBe(2);
+    expect(lvReserve.isDeficit).toBe(false);
+    expect(lvReserve.labelEn).toBe('RESERVE ACTIVE');
+    expect(lvReserve.productionMultiplier).toBe(1.0);
+
+    // 3. Four-Faction Advanced Nuclear Power Plants: 3D modular tiers + functional Tier I -> II -> III upgrades
+    const dummyBeamTex = new THREE.CanvasTexture(null as unknown as HTMLCanvasElement);
+    for (const factionId of [
+      FactionId.NovaAlliance,
+      FactionId.IronLegion,
+      FactionId.CrystalSyndicate,
+      FactionId.PhantomOrder,
+    ]) {
+      expect(FACTION_REACTOR_IDENTITIES[factionId].nameEn).toBeTruthy();
+      const model = buildArchitecturalBuildingModel(
+        BuildingTypeId.PowerReactor,
+        0x38bdf8,
+        dummyBeamTex,
+        factionId,
+      );
+      expect(model.userData.reactorTier2Group).toBeDefined();
+      expect(model.userData.reactorTier3Group).toBeDefined();
+      expect((model.userData.reactorTier2Group as THREE.Object3D).visible).toBe(false);
+      expect((model.userData.reactorTier3Group as THREE.Object3D).visible).toBe(false);
+      expect(model.userData.reactorCoreMat).toBeDefined();
+    }
+
+    const sim = new GameSimulation({
+      mapSizeId: MapSizeId.Small,
+      biomeId: BiomeId.IndustrialZone,
+      seed: 7788,
+      teamCount: 2,
+      playerFactionId: FactionId.NovaAlliance,
+    });
+    const reactor = sim
+      .getBuildingsForTeam(PLAYER_TEAM)
+      .find((b) => b.typeId === BuildingTypeId.PowerReactor)!;
+    expect(reactor).toBeDefined();
+    expect(reactor.upgradeLevel ?? 1).toBe(1);
+    const mwBefore = sim.getSnapshot().economy.energyProduced;
+
+    const econ = sim.getEconomy(PLAYER_TEAM);
+    econ.credits += 1200;
+    econ.crystals += 150;
+    const up2 = sim.upgradePowerReactorBuilding(reactor.id, PLAYER_TEAM);
+    expect(up2).toBe(true);
+    expect(reactor.upgradeLevel).toBe(2);
+    expect(sim.getSnapshot().economy.energyProduced).toBe(
+      mwBefore + POWER_REACTOR_UPGRADE_TIERS[1].bonusPowerMw,
+    );
+
+    econ.credits += 1200;
+    econ.crystals += 300;
+    const up3 = sim.upgradePowerReactorBuilding(reactor.id, PLAYER_TEAM);
+    expect(up3).toBe(true);
+    expect(reactor.upgradeLevel).toBe(3);
+    expect(sim.getSnapshot().economy.powerGrid?.level).toBeGreaterThanOrEqual(2);
+
+    // 4. 3D Dynamic Mineral Cargo Harvester: EMPTY STATE has 0 visible ore chunks, and progressive unloading empties bed
+    const harvMesh = createUnitModel(UnitClassId.NeonHarvester, 0x38bdf8, undefined, FactionId.NovaAlliance);
+    const chunks = harvMesh.userData.harvesterOreChunks as THREE.Mesh[];
+    expect(Array.isArray(chunks)).toBe(true);
+    expect(chunks.length).toBeGreaterThanOrEqual(12);
+    expect(chunks.every((c) => c.visible === false)).toBe(true);
+    expect(harvMesh.userData.harvesterHopperPivot).toBeDefined();
+    expect(harvMesh.userData.harvesterScoopArms).toBeDefined();
+
+    // Verify progressive hydraulic unloading transitions Returning -> Unloading -> cargo === 0
+    const harv = sim.getUnitsForTeam(PLAYER_TEAM).find((u) => u.classId === UnitClassId.NeonHarvester)!;
+    const ref = sim.getBuildingsForTeam(PLAYER_TEAM).find((b) => b.typeId === BuildingTypeId.CrystalRefinery)!;
+    expect(harv).toBeDefined();
+    expect(ref).toBeDefined();
+    harv.col = ref.col + 1;
+    harv.row = ref.row + 1;
+    harv.cargo = 60;
+    harv.status = UnitOrderStatus.Returning;
+    harv.path = [];
+
+    const creditsBeforeUnload = sim.getSnapshot().economy.credits;
+    sim.step(0.2);
+    expect(harv.isUnloading).toBe(true);
+    expect(harv.cargo).toBeGreaterThan(0);
+    expect(harv.cargo).toBeLessThan(60);
+
+    for (let i = 0; i < 28; i++) sim.step(0.1);
+    expect(harv.isUnloading).toBe(false);
+    expect(harv.cargo).toBe(0);
+    expect(sim.getSnapshot().economy.credits).toBeGreaterThan(creditsBeforeUnload);
+  });
+
+  it('guarantees 100% unique 2.5D unit portraits for all 125 units, complete 25-medal Military Honors with <=10% cap, and 100% unique bilingual voice dialogue across all 125 units & 4 commanders', () => {
+    // 1. Unique Animated 2.5D Portrait Visual Specs across ALL real units in UNIT_TEMPLATES
+    const allIds = Object.keys(UNIT_TEMPLATES) as UnitClassId[];
+    expect(allIds.length).toBeGreaterThanOrEqual(125);
+    const unique25DFingerprints = new Set(
+      allIds.map((id) => getUnit25DVisualSpec(id).fingerprintKey),
+    );
+    expect(unique25DFingerprints.size).toBe(allIds.length);
+
+    // 2. Complete 25-Medal Military Honors System (7 + 6 + 6 + 6 across the 4 canonical factions)
+    expect(MILITARY_MEDALS_25.length).toBe(25);
+    expect(getMedalsForFaction(FactionId.NovaAlliance).length).toBe(7);
+    expect(getMedalsForFaction(FactionId.IronLegion).length).toBe(6);
+    expect(getMedalsForFaction(FactionId.PhantomOrder).length).toBe(6);
+    expect(getMedalsForFaction(FactionId.CrystalSyndicate).length).toBe(6);
+    expect(new Set(MILITARY_MEDALS_25.map((m) => m.id)).size).toBe(25);
+    expect(new Set(MILITARY_MEDALS_25.map((m) => m.nameTh)).size).toBe(25);
+    expect(new Set(MILITARY_MEDALS_25.map((m) => m.nameEn)).size).toBe(25);
+    expect(UNIT_HONOR_STATUS_LIST.length).toBe(6);
+    expect(exportUe5MilitaryHonorsDataTable().length).toBe(25);
+
+    // Verify strict eventId deduplication, honor awards, and hard <= 10% stat bonus cap
+    const mgr = new MilitaryHonorsManager();
+    mgr.resetAllHonors();
+    const res1 = mgr.recordUnitCombatProgress({
+      eventId: 'evt_kill_01',
+      unitKey: 'test_unit_01',
+      unitClassId: UnitClassId.N01,
+      factionId: FactionId.NovaAlliance,
+      killsDelta: 2,
+    });
+    expect(res1.newlyAwarded.length).toBeGreaterThanOrEqual(1);
+    const medalsAfterFirst = res1.record.earnedMedals.length;
+
+    // Duplicate eventId must NOT re-count kills or re-award medals
+    const resDup = mgr.recordUnitCombatProgress({
+      eventId: 'evt_kill_01',
+      unitKey: 'test_unit_01',
+      unitClassId: UnitClassId.N01,
+      factionId: FactionId.NovaAlliance,
+      killsDelta: 50,
+    });
+    expect(resDup.newlyAwarded.length).toBe(0);
+    expect(resDup.record.kills).toBe(2);
+    expect(resDup.record.earnedMedals.length).toBe(medalsAfterFirst);
+
+    // Stacking maximum medals + legendary status must NEVER exceed MAX_UNIT_HONOR_BONUS (10%)
+    const resMax = mgr.recordUnitCombatProgress({
+      eventId: 'evt_legendary_push',
+      unitKey: 'test_unit_01',
+      unitClassId: UnitClassId.N01,
+      factionId: FactionId.NovaAlliance,
+      killsDelta: 12,
+      assistsDelta: 5,
+      defensiveKillsDelta: 4,
+      structuresDestroyedDelta: 3,
+      survivalTimeSec: 180,
+    });
+    expect(resMax.record.honorStatuses).toContain('legendary');
+    const capped = computeCappedUnitHonorBonuses(resMax.record);
+    expect(capped.damageBonusPct).toBeLessThanOrEqual(MAX_UNIT_HONOR_BONUS);
+    expect(capped.armorBonusPct).toBeLessThanOrEqual(MAX_UNIT_HONOR_BONUS);
+    expect(capped.speedBonusPct).toBeLessThanOrEqual(MAX_UNIT_HONOR_BONUS);
+    expect(capped.accuracyBonusPct).toBeLessThanOrEqual(MAX_UNIT_HONOR_BONUS);
+    expect(capped.visionBonusPct).toBeLessThanOrEqual(MAX_UNIT_HONOR_BONUS);
+    expect(capped.shieldBonusPct).toBeLessThanOrEqual(MAX_UNIT_HONOR_BONUS);
+    expect(capped.totalEffectiveBonusPct).toBeLessThanOrEqual(MAX_UNIT_HONOR_BONUS);
+
+    // 3. Complete All-Units x 8-Category Bilingual Voice & Dialogue System Quality Control Audit
+    const audit = runDialogueQualityAudit();
+    expect(audit.passed).toBe(true);
+    expect(audit.totalUnits).toBe(allIds.length);
+    expect(audit.coveredUnits).toBe(allIds.length);
+    expect(audit.totalLines).toBe(allIds.length * ALL_DIALOGUE_CATEGORIES.length);
+    expect(audit.uniqueThaiCount).toBe(audit.totalLines);
+    expect(audit.uniqueEnglishCount).toBe(audit.totalLines);
+    expect(audit.duplicateThaiLines).toEqual([]);
+    expect(audit.duplicateEnglishLines).toEqual([]);
+    expect(audit.commanderEventsCovered).toBe(4 * ALL_COMMANDER_EVENTS.length);
+    expect(COMMANDER_DIALOGUES[FactionId.NovaAlliance].commanderNameTh).toBe(
+      'ผู้บัญชาการ เร็น วอล์กเกอร์',
+    );
+    expect(COMMANDER_DIALOGUES[FactionId.IronLegion].commanderNameTh).toBe(
+      'จอมพล เดรโก ไอรอนคลอว์',
+    );
+    expect(COMMANDER_DIALOGUES[FactionId.PhantomOrder].commanderNameTh).toBe(
+      'ราชินีแห่งเงา น็อกซ์ เอคลิปส์',
+    );
+    expect(COMMANDER_DIALOGUES[FactionId.CrystalSyndicate].commanderNameTh).toBe(
+      'จอมทัพหญิง ออโรร่า ไททัน',
+    );
+    expect(exportUe5DialogueDataTable().length).toBe(allIds.length * 8);
+  });
+
+  it('provides complete World Chronicle (Year 4089 Ambrion Core) with 4 canonical factions x 15 unique chapters (60 total)', () => {
+    expect(WORLD_CHRONICLE_PROLOGUE.cosmicYearTh).toContain('4089');
+    expect(WORLD_CHRONICLE_PROLOGUE.artifactNameTh).toContain('Ambrion Core');
+    expect(WORLD_CHRONICLE_PROLOGUE.keyArtSrc).toBe(CHRONICLE_KEYART_PATHS.worldCosmos);
+    expect(WORLD_CHRONICLE_PROLOGUE.imagePrompt.length).toBeGreaterThan(40);
+    expect(FACTION_CHRONICLE_BOOK_LIST.length).toBe(4);
+
+    // Canonical 4 factions & leaders
+    expect(FACTION_CHRONICLE_BOOKS[FactionId.NovaAlliance].nameEn).toBe('NEO CORPS');
+    expect(FACTION_CHRONICLE_BOOKS[FactionId.NovaAlliance].leaderTh).toBe(
+      'ผู้บัญชาการ เร็น วอล์กเกอร์',
+    );
+    expect(FACTION_CHRONICLE_BOOKS[FactionId.IronLegion].nameEn).toBe('IRON REIGN');
+    expect(FACTION_CHRONICLE_BOOKS[FactionId.IronLegion].leaderTh).toBe(
+      'จอมพล เดรโก ไอรอนคลอว์',
+    );
+    expect(FACTION_CHRONICLE_BOOKS[FactionId.PhantomOrder].nameEn).toBe('VOID SYNDICATE');
+    expect(FACTION_CHRONICLE_BOOKS[FactionId.PhantomOrder].leaderTh).toBe(
+      'ราชินีแห่งเงา น็อกซ์ เอคลิปส์',
+    );
+    expect(FACTION_CHRONICLE_BOOKS[FactionId.CrystalSyndicate].nameEn).toBe('TITAN FEDERATION');
+    expect(FACTION_CHRONICLE_BOOKS[FactionId.CrystalSyndicate].leaderTh).toBe(
+      'จอมทัพหญิง ออโรร่า ไททัน',
+    );
+
+    // Exactly 15 chapters per faction = 60 total, zero duplicate IDs or titles
+    expect(ALL_CHRONICLE_CHAPTERS.length).toBe(60);
+    const idSet = new Set<string>();
+    const titleSet = new Set<string>();
+    for (const book of FACTION_CHRONICLE_BOOK_LIST) {
+      expect(book.chapters.length).toBe(15);
+      expect(book.ideologyTh.length).toBeGreaterThan(10);
+      expect(book.tacticalHighlightTh.length).toBeGreaterThan(10);
+      book.chapters.forEach((ch, idx) => {
+        expect(ch.chapterNumber).toBe(idx + 1);
+        expect(ch.storyTh.trim().length).toBeGreaterThan(20);
+        expect(ch.imagePrompt.trim().length).toBeGreaterThan(30);
+        expect(ch.artworkSrc.startsWith('/')).toBe(true);
+        idSet.add(ch.id);
+        titleSet.add(ch.titleTh);
+      });
+    }
+    expect(idSet.size).toBe(60);
+    expect(titleSet.size).toBe(60);
+  });
+
+  it('enforces harder tech research costs & durations and >= 5-minute (300s) special skill cooldowns', () => {
+    for (const tech of TECH_UPGRADE_LIST) {
+      const dcCost = getTechDataCoreCost(tech);
+      if (tech.tier === 1) {
+        expect(dcCost).toBeGreaterThanOrEqual(160);
+        expect(tech.researchTime).toBeGreaterThanOrEqual(36);
+      } else if (tech.tier === 2) {
+        expect(dcCost).toBeGreaterThanOrEqual(320);
+        expect(tech.researchTime).toBeGreaterThanOrEqual(65);
+      } else if (tech.tier === 3) {
+        expect(dcCost).toBeGreaterThanOrEqual(600);
+        expect(tech.researchTime).toBeGreaterThanOrEqual(105);
+      } else {
+        expect(dcCost).toBeGreaterThanOrEqual(1000);
+        expect(tech.researchTime).toBeGreaterThanOrEqual(165);
+      }
+    }
+
+    // All special skills & map control skills must have >= 300s (5 min) cooldown even at max Lv.3 upgrade
+    const maxTierReduction = MAP_CONTROL_UPGRADE_TIERS[MAP_CONTROL_UPGRADE_TIERS.length - 1].cooldownReductionPct;
+    for (const ab of TACTICAL_ABILITIES) {
+      expect(ab.cooldownSeconds).toBeGreaterThanOrEqual(300);
+      if (ab.kind === 'map_control') {
+        expect(ab.cooldownSeconds * (1 - maxTierReduction)).toBeGreaterThanOrEqual(300);
+      }
+    }
+
+    // All superweapons & nuclear weapons must require >= 300s (5+ minutes)
+    for (const sw of Object.values(SUPER_WEAPON_CONFIGS)) {
+      expect(sw.cooldownSeconds).toBeGreaterThanOrEqual(300);
+    }
+    for (const nuke of Object.values(FACTION_NUCLEAR_WEAPONS)) {
+      expect(nuke.chargeSeconds).toBeGreaterThanOrEqual(360);
+    }
+  });
+
+  it('routes all 152 units, 4 canonical factions, and World Chronicle narration through Thai TTS personas reading verbatim unit scripts', () => {
+    const thaiRe = /[\u0E00-\u0E7F]/;
+
+    // 1. All 4 canonical factions have distinct Gemini TTS prebuilt voices
+    const voices = new Set([
+      resolveThaiTtsVoicePersona(FactionId.NovaAlliance, 'infantry', 'Tactical Infantry', true).voiceName,
+      resolveThaiTtsVoicePersona(FactionId.IronLegion, 'mech', 'Mech Pilot', true).voiceName,
+      resolveThaiTtsVoicePersona(FactionId.PhantomOrder, 'infantry', 'Stealth Recon', true).voiceName,
+      resolveThaiTtsVoicePersona(FactionId.CrystalSyndicate, 'infantry', 'Heavy Breacher', true).voiceName,
+    ]);
+    expect(voices.size).toBe(4);
+    expect(resolveThaiTtsVoicePersona('narrator').voiceName).toBe('Charon');
+
+    // 2. Every single one of the 152 units reads verbatim from unitDialogueDatabase.ts on selection & attack
+    const voice = new ThaiVoiceActingEngine();
+    const emitted: Array<{ unitClassId?: UnitClassId; line: string }> = [];
+    const unsub = voice.subscribeSubtitle((p) => emitted.push({ unitClassId: p.unitClassId, line: p.line }));
+
+    const allClassIds = Object.keys(UNIT_TEMPLATES) as UnitClassId[];
+    expect(allClassIds.length).toBeGreaterThanOrEqual(150);
+
+    for (const classId of allClassIds) {
+      const profile = getUnitDialogueProfile(classId);
+      expect(profile).toBeDefined();
+      const factionId = profile!.factionId;
+
+      emitted.length = 0;
+      expect(
+        voice.triggerVoice({
+          factionId,
+          event: 'unit_selected',
+          unitClassId: classId,
+          force: true,
+        }),
+      ).toBe(true);
+      expect(emitted[0].line).toBe(profile!.lines.selection.thaiText);
+      expect(emitted[0].line).toMatch(thaiRe);
+
+      // Even on immediate repeat trigger, unit still reads its own bespoke Thai dialogue (no fallback to old generic lines)
+      emitted.length = 0;
+      expect(
+        voice.triggerVoice({
+          factionId,
+          event: 'attack_command',
+          unitClassId: classId,
+          force: true,
+        }),
+      ).toBe(true);
+      expect(emitted[0].line).toBe(profile!.lines.attack.thaiText);
+    }
+
+    // 3. playAllUnitDialogues & speakThaiNarration both emit authentic Thai lines
+    emitted.length = 0;
+    expect(voice.playAllUnitDialogues(FactionId.NovaAlliance, UnitClassId.StriderInfantry)).toBe(true);
+    expect(emitted.length).toBeGreaterThanOrEqual(1);
+    expect(emitted[0].line).toMatch(thaiRe);
+
+    emitted.length = 0;
+    expect(
+      voice.speakThaiNarration({
+        text: WORLD_CHRONICLE_PROLOGUE.leadSummaryTh,
+        factionId: 'narrator',
+        speaker: 'ผู้บรรยายพงศาวดารโลก',
+      }),
+    ).toBe(true);
+    expect(emitted.length).toBeGreaterThanOrEqual(1);
+    expect(emitted[0].line).toMatch(thaiRe);
+
+    unsub();
+    voice.dispose();
+  });
+
+  it('enforces hardcore scarce resource economy and balanced Thai voice loudness normalization & briefing narration', () => {
+    const sim = new GameSimulation({
+      mapSizeId: MapSizeId.Small,
+      biomeId: BiomeId.IndustrialZone,
+      seed: 4242,
+      teamCount: 2,
+      playerFactionId: FactionId.NovaAlliance,
+    });
+
+    // 1. Hardcore scarce starting stockpiles & small harvester cargo
+    const startEcon = sim.getSnapshot().economy;
+    expect(startEcon.credits).toBeLessThanOrEqual(1200);
+    expect(startEcon.crystals).toBeLessThanOrEqual(25);
+    expect(startEcon.dataCores).toBeLessThanOrEqual(50);
+    expect(UNIT_TEMPLATES[UnitClassId.NeonHarvester].harvestCapacity).toBeLessThanOrEqual(60);
+
+    // 2. Modest, grounded Refinery tiers & economy tech passive trickle
+    for (const tier of REFINERY_UPGRADE_TIERS) {
+      expect(tier.harvestYieldMultiplier).toBeLessThanOrEqual(1.35);
+      expect(tier.passiveYieldMultiplier).toBeLessThanOrEqual(1.45);
+    }
+    for (const tech of TECH_UPGRADE_LIST) {
+      if (tech.effects.passiveCreditsPerSec) {
+        expect(tech.effects.passiveCreditsPerSec).toBeLessThanOrEqual(3);
+      }
+      if (tech.effects.passiveCrystalsPerSec) {
+        expect(tech.effects.passiveCrystalsPerSec).toBeLessThanOrEqual(0.5);
+      }
+    }
+
+    // 3. Full harvester unload trip yields modest realistic credits (< 95 CR/trip)
+    const harv = sim.getUnitsForTeam(PLAYER_TEAM).find((u) => u.classId === UnitClassId.NeonHarvester)!;
+    const ref = sim.getBuildingsForTeam(PLAYER_TEAM).find((b) => b.typeId === BuildingTypeId.CrystalRefinery)!;
+    harv.col = ref.col + 1;
+    harv.row = ref.row + 1;
+    harv.cargo = UNIT_TEMPLATES[UnitClassId.NeonHarvester].harvestCapacity ?? 60;
+    harv.status = UnitOrderStatus.Returning;
+    harv.path = [];
+    const creditsBefore = sim.getSnapshot().economy.credits;
+    for (let i = 0; i < 30; i++) sim.step(0.1);
+    const creditsGained = sim.getSnapshot().economy.credits - creditsBefore;
+    expect(creditsGained).toBeGreaterThan(40);
+    expect(creditsGained).toBeLessThan(95);
+
+    // 4. Balanced Thai voice RMS normalization clamps quiet & hot waveforms cleanly and supports UI briefings
+    const quietBuf = {
+      getChannelData: () => new Float32Array(2048).fill(0.03),
+    } as unknown as AudioBuffer;
+    const loudBuf = {
+      getChannelData: () => new Float32Array(2048).fill(0.6),
+    } as unknown as AudioBuffer;
+    const quietGain = computeVoiceRmsNormalizationGain(quietBuf, 'Zephyr');
+    const loudGain = computeVoiceRmsNormalizationGain(loudBuf, 'Fenrir');
+    expect(quietGain).toBeGreaterThan(1.0);
+    expect(quietGain).toBeLessThanOrEqual(2.35);
+    expect(loudGain).toBeLessThan(0.7);
+    expect(loudGain).toBeGreaterThanOrEqual(0.32);
+
+    const voice = new ThaiVoiceActingEngine();
+    const emitted: string[] = [];
+    const unsub = voice.subscribeSubtitle((p) => emitted.push(p.line));
+    expect(
+      voice.speakThaiBriefing({
+        text: 'รายงานยุทธวิธี: โหมดทรัพยากรหายากระดับสูงสุดเปิดใช้งานแล้ว',
+        factionId: FactionId.NovaAlliance,
+        speaker: 'ศูนย์บัญชาการ',
+        sourceTag: 'test-briefing',
+        force: true,
+      }),
+    ).toBe(true);
+    expect(emitted.length).toBeGreaterThanOrEqual(1);
+    voice.stopCurrentSpeech();
+    expect(voice.getVoiceStatus().state).toBe('idle');
+    unsub();
+    voice.dispose();
+  });
+
+  it('passes Phase 5 QA regression checks: bundled assets, Power blackout recovery, AI scarce-crystal build, zero sell-crystal exploit, Radar stealth reveal, Match Save/Load roundtrip, and 120s stability', () => {
+    // 1. Asset Bundling Integrity (Bug #1): Main Menu & all 60 World Chronicle images resolve cleanly
+    expect(MAIN_MENU_KEYART_SRC.length).toBeGreaterThan(5);
+    for (const url of Object.values(CHRONICLE_KEYART_PATHS)) {
+      expect(typeof url).toBe('string');
+      expect(url.length).toBeGreaterThan(5);
+    }
+    for (const ch of ALL_CHRONICLE_CHAPTERS) {
+      expect(ch.artworkSrc.length).toBeGreaterThan(5);
+    }
+
+    const sim = new GameSimulation({
+      mapSizeId: MapSizeId.Small,
+      biomeId: BiomeId.IndustrialZone,
+      seed: 7711,
+      teamCount: 2,
+      difficulty: AiDifficulty.Standard,
+      playerFactionId: FactionId.NovaAlliance,
+    });
+
+    // 2. Zero Free-Crystal Exploit on Sell Building (Bug #4)
+    const startSnap = sim.getSnapshot();
+    const playerBarracks = sim
+      .getBuildingsForTeam(PLAYER_TEAM)
+      .find((b) => b.typeId === BuildingTypeId.Barracks);
+    const crystalsBeforeSell = startSnap.economy.crystals;
+    const creditsBeforeSell = startSnap.economy.credits;
+    if (playerBarracks) {
+      expect(sim.sellBuilding(playerBarracks.id)).toBe(true);
+      const afterSell = sim.getSnapshot().economy;
+      expect(afterSell.crystals).toBe(crystalsBeforeSell); // strictly NO phantom crystal refund
+      expect(afterSell.credits).toBeGreaterThan(creditsBeforeSell);
+    }
+
+    // 3. Power Grid Deficit & Capacitor Recovery (Bug #2)
+    const econArr = (
+      sim as unknown as {
+        economies: Array<{
+          credits: number;
+          crystals: number;
+          dataCores: number;
+          lowPower: boolean;
+        }>;
+      }
+    ).economies;
+    econArr[PLAYER_TEAM].credits = 6000;
+    econArr[PLAYER_TEAM].crystals = 400; // Nuclear reactor upgrade uses Credits + Nuclear Crystals
+    const reactor = sim
+      .getBuildingsForTeam(PLAYER_TEAM)
+      .find((b) => b.typeId === BuildingTypeId.PowerReactor)!;
+    // Upgrade reactor to Tier II and verify power production increases cleanly
+    expect(sim.upgradePowerReactorBuilding(reactor.id, PLAYER_TEAM)).toBe(true);
+    expect(reactor.upgradeLevel).toBe(2);
+    // Force temporary reserve drop & lowPower flag while grid has surplus, then step to confirm recovery
+    const powerStorageArr = (sim as unknown as { powerStorageByTeam: number[] }).powerStorageByTeam;
+    powerStorageArr[PLAYER_TEAM] = 5;
+    econArr[PLAYER_TEAM].lowPower = true;
+    for (let i = 0; i < 20; i++) sim.step(0.15);
+    const recoveredSnap = sim.getSnapshot();
+    expect(recoveredSnap.economy.lowPower).toBe(false);
+    expect(recoveredSnap.economy.powerGrid?.storage ?? 0).toBeGreaterThan(5);
+
+    // 4. Enemy AI Builds Structures Under 0 Starting Crystals (Bug #3)
+    const aiTeam = 1;
+    econArr[aiTeam].credits = 4500;
+    econArr[aiTeam].crystals = 0; // scarce/zero crystals must NOT block building placement
+    const aiBuildingCountBefore = sim.getBuildingsForTeam(aiTeam).length;
+    for (let i = 0; i < 60; i++) sim.step(0.2);
+    expect(sim.getBuildingsForTeam(aiTeam).length).toBeGreaterThan(aiBuildingCountBefore);
+
+    // 5. Allied Radar Reveals Cloaked Hostiles (Bug #6)
+    const enemyUnits = sim.getUnitsForTeam(aiTeam);
+    const playerUnits = sim.getUnitsForTeam(PLAYER_TEAM);
+    const hunter = playerUnits.find((u) => UNIT_TEMPLATES[u.classId].damage > 0)!;
+    const cloakedClass = (Object.keys(UNIT_TEMPLATES) as UnitClassId[]).find(
+      (cid) => UNIT_TEMPLATES[cid].canCloak,
+    )!;
+    const targetEnemy = enemyUnits[0];
+    // Turn enemy into a cloaked unit at 5.0 tiles (beyond 3.2-tile proximity detect, within hunter range)
+    targetEnemy.classId = cloakedClass;
+    targetEnemy.attackCooldownRemaining = 0;
+    targetEnemy.col = hunter.col + 4.5;
+    targetEnemy.row = hunter.row;
+    const zonesArr = (
+      sim as unknown as {
+        activeZones: Array<{
+          id: string;
+          team: number;
+          kind: string;
+          col: number;
+          row: number;
+          radius: number;
+          remaining: number;
+          duration: number;
+          color: string;
+        }>;
+      }
+    ).activeZones;
+    zonesArr.push({
+      id: 'qa_radar_zone',
+      team: PLAYER_TEAM,
+      kind: 'radar_reveal',
+      col: targetEnemy.col,
+      row: targetEnemy.row,
+      radius: 10,
+      remaining: 8,
+      duration: 8,
+      color: '#38bdf8',
+    });
+    const hpBeforeRadar = targetEnemy.hp;
+    for (let i = 0; i < 20; i++) sim.step(0.15);
+    expect(targetEnemy.hp).toBeLessThan(hpBeforeRadar);
+
+    // 6. Deterministic Match Save / Load Roundtrip (Bug #5)
+    const savedPayload = sim.exportMatchSave();
+    expect(savedPayload.version).toBe(1);
+    expect(savedPayload.units.length).toBeGreaterThan(0);
+    expect(savedPayload.buildings.length).toBeGreaterThan(0);
+
+    const restoredSim = new GameSimulation();
+    let sawResetEvent = false;
+    restoredSim.subscribe((ev) => {
+      if (ev.type === 'simulation_reset') sawResetEvent = true;
+    });
+    expect(restoredSim.importMatchSave(savedPayload)).toBe(true);
+    expect(sawResetEvent).toBe(true);
+    expect(restoredSim.getElapsedSeconds()).toBeCloseTo(sim.getElapsedSeconds(), 3);
+    expect(restoredSim.getSnapshot().economy.credits).toBe(sim.getSnapshot().economy.credits);
+    expect(restoredSim.getUnitsForTeam(PLAYER_TEAM).length).toBe(sim.getUnitsForTeam(PLAYER_TEAM).length);
+    expect(restoredSim.getBuildingsForTeam(PLAYER_TEAM).length).toBe(
+      sim.getBuildingsForTeam(PLAYER_TEAM).length,
+    );
+
+    // 7. Long-Duration Stability & Zero-GC A* Pathfinding Performance (Phase 5 #15 & Phase 6)
+    for (let i = 0; i < 600; i++) {
+      restoredSim.step(0.2); // 120 seconds of simulated battle
+    }
+    const finalSnap = restoredSim.getSnapshot();
+    for (const u of finalSnap.units) {
+      expect(Number.isFinite(u.col)).toBe(true);
+      expect(Number.isFinite(u.row)).toBe(true);
+      expect(Number.isFinite(u.hp)).toBe(true);
+      expect(u.hp).toBeGreaterThan(0);
+    }
+    for (const b of finalSnap.buildings) {
+      expect(Number.isFinite(b.hp)).toBe(true);
+      expect(b.hp).toBeGreaterThan(0);
+    }
+
+    // Benchmark 100 zero-allocation A* queries across the map
+    const map = restoredSim.getMap();
+    const startTile = { col: 10, row: 10 };
+    const goalTile = { col: Math.min(map.cols - 10, 48), row: Math.min(map.rows - 10, 48) };
+    const t0 = performance.now();
+    for (let i = 0; i < 100; i++) {
+      findTilePath(map, startTile, goalTile, true, 2400, PLAYER_TEAM);
+    }
+    const elapsedMs = performance.now() - t0;
+    expect(elapsedMs).toBeLessThan(800);
+  });
+
+  it('supports up to 16 teams with Alliance Groups 1–5 (allied non-aggression, shared vision, hostile combat, and allied victory)', () => {
+    const alliances: Array<1 | 2 | 3 | 4 | 5> = [
+      1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 5, 5,
+    ];
+    const sim = new GameSimulation({
+      mapSizeId: MapSizeId.Medium,
+      biomeId: BiomeId.IndustrialZone,
+      seed: 9191,
+      teamCount: 16,
+      playerFactionId: FactionId.CrystalSyndicate,
+      teamAlliances: alliances,
+      difficulty: AiDifficulty.Standard,
+    });
+
+    const snap = sim.getSnapshot();
+    expect(snap.teams.length).toBe(16);
+    expect(snap.teams[0].allianceGroup).toBe(1);
+    expect(snap.teams[1].allianceGroup).toBe(1);
+    expect(snap.teams[3].allianceGroup).toBe(2);
+    expect(snap.teams[15].allianceGroup).toBe(5);
+
+    // Teams sharing the same number (1..5) are allied; different numbers are hostile
+    expect(sim.areTeamsAllied(0, 1)).toBe(true);
+    expect(sim.areTeamsAllied(0, 2)).toBe(true);
+    expect(sim.areTeamsHostile(0, 1)).toBe(false);
+    expect(sim.areTeamsHostile(0, 3)).toBe(true);
+    expect(sim.areTeamsAllied(12, 15)).toBe(true);
+    expect(sim.areTeamsHostile(6, 9)).toBe(true);
+
+    // Allies placed side-by-side do NOT fire upon each other
+    const playerUnit = sim
+      .getUnitsForTeam(PLAYER_TEAM)
+      .find((u) => UNIT_TEMPLATES[u.classId].damage > 0)!;
+    const allyUnit = sim
+      .getUnitsForTeam(1)
+      .find((u) => UNIT_TEMPLATES[u.classId].damage > 0)!;
+    allyUnit.col = playerUnit.col + 2;
+    allyUnit.row = playerUnit.row;
+    const allyHpBefore = allyUnit.hp;
+    const playerHpBefore = playerUnit.hp;
+    for (let i = 0; i < 15; i++) sim.step(0.15);
+    expect(allyUnit.hp).toBe(allyHpBefore);
+    expect(playerUnit.hp).toBe(playerHpBefore);
+
+    // Allied base reveals Fog of War for the player automatically
+    const allyCore = sim.getBuildingsForTeam(1)[0];
+    expect(sim.isTileVisibleToPlayer(Math.floor(allyCore.col), Math.floor(allyCore.row))).toBe(true);
+
+    // Defeating all hostile buildings while allied Team 1 & Team 2 still stand triggers Victory
+    const simBldgs = (sim as unknown as { buildings: Array<{ team: number; hp: number }> }).buildings;
+    for (let i = simBldgs.length - 1; i >= 0; i--) {
+      if (sim.areTeamsHostile(simBldgs[i].team, PLAYER_TEAM)) {
+        simBldgs.splice(i, 1);
+      }
+    }
+    sim.step(0.1);
+    expect(sim.getSnapshot().outcome).toBe(MatchOutcome.Victory);
+  });
 });
+
+
+
+
+
 
 

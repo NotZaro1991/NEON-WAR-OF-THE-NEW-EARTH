@@ -1,9 +1,13 @@
 import { FactionId } from '../game/data/factions';
 
+export type FactionTechMotif = 'circuit' | 'industrial' | 'hex' | 'conduit';
+
 export interface FactionHudTheme {
   factionId: FactionId;
   cssClass: string;
   labelTh: string;
+  techSystemNameTh: string;
+  techMotif: FactionTechMotif;
   accentHex: string;
   secondaryHex: string;
   surfaceBg: string;
@@ -13,70 +17,90 @@ export interface FactionHudTheme {
   resourceStripBg: string;
   dockBg: string;
   badgeStyle: string;
+  /** CSS gradient accent for top-bar & bevel edge highlights */
+  railGradient: string;
+  /** Faction crest geometric label */
+  codeTag: string;
 }
 
 /**
- * 4 Distinct Per-Faction RTS HUD Visual Identities (Matching Official Artwork & Architecture):
- *  - NEO CORPS: Sleek Aerospace Hologram Cyan + Royal Gold
- *  - IRON REIGN: Heavy Brutalist Crimson Steel + Molten Forge Amber
- *  - VOID SYNDICATE: Neo-Gothic Obsidian Eclipse + Ultraviolet Neon
- *  - TITAN FEDERATION: Imperial Sandstone-Gold Ziggurat + Emerald Quantum
+ * 4 Distinct Per-Faction AAA High-Tech Battle HUD Visual Themes:
+ *  - NEO CORPS: Aerospace Quantum Circuitry (Electric Cyan + Cobalt Steel + Holographic Traces)
+ *  - IRON REIGN: Heavy Industrial Molten Armor (Crimson Steel + Forge Amber + Hazard Chevrons)
+ *  - VOID SYNDICATE: Ultraviolet Eclipse Hex-Matrix (Obsidian Violet + Neon Magenta + Stealth Lattice)
+ *  - TITAN FEDERATION: Imperial Solar Quantum Conduit (Emerald Jade + Royal Gold + Sacred Circuitry)
  */
 export const FACTION_HUD_THEMES: Record<FactionId, FactionHudTheme> = {
   [FactionId.NovaAlliance]: {
     factionId: FactionId.NovaAlliance,
     cssClass: 'nw-faction-nova',
-    labelTh: 'NEO CORPS · HOLOGRAM HUD',
+    labelTh: 'NEO CORPS · QUANTUM HOLO-GRID',
+    techSystemNameTh: 'ระบบวงจรโฮโลแกรมควอนตัม',
+    techMotif: 'circuit',
     accentHex: '#22d3ee',
-    secondaryHex: '#facc15',
-    surfaceBg: '#091525',
-    headerBg: 'linear-gradient(90deg, #071222 0%, #0d2138 50%, #071222 100%)',
-    borderHex: 'rgba(34, 211, 238, 0.48)',
-    glowShadow: '0 0 18px rgba(34, 211, 238, 0.22)',
-    resourceStripBg: '#0d1e33',
-    dockBg: 'linear-gradient(180deg, rgba(9, 23, 40, 0.96) 0%, rgba(5, 13, 25, 0.98) 100%)',
-    badgeStyle: 'border-cyan-400/60 bg-cyan-500/15 text-cyan-200',
+    secondaryHex: '#38bdf8',
+    surfaceBg: '#071526',
+    headerBg: 'linear-gradient(90deg, #061326 0%, #0d2440 50%, #061326 100%)',
+    borderHex: 'rgba(34, 211, 238, 0.62)',
+    glowShadow: '0 0 22px rgba(34, 211, 238, 0.28)',
+    resourceStripBg: '#0b1e36',
+    dockBg: 'linear-gradient(180deg, rgba(10, 26, 46, 0.96) 0%, rgba(5, 13, 25, 0.98) 100%)',
+    badgeStyle: 'border-cyan-400/65 bg-cyan-500/18 text-cyan-200',
+    railGradient: 'linear-gradient(90deg, #22d3ee 0%, #38bdf8 55%, rgba(56, 189, 248, 0.1) 100%)',
+    codeTag: 'NC-HOLO',
   },
   [FactionId.IronLegion]: {
     factionId: FactionId.IronLegion,
     cssClass: 'nw-faction-iron',
-    labelTh: 'IRON REIGN · INDUSTRIAL HUD',
+    labelTh: 'IRON REIGN · MOLTEN ARMOR-OS',
+    techSystemNameTh: 'ระบบเกราะหลอมเหล็กอุตสาหกรรม',
+    techMotif: 'industrial',
     accentHex: '#ef4444',
     secondaryHex: '#f59e0b',
-    surfaceBg: '#190d0e',
-    headerBg: 'linear-gradient(90deg, #1a0b0c 0%, #2b1212 50%, #1a0b0c 100%)',
-    borderHex: 'rgba(239, 68, 68, 0.52)',
-    glowShadow: '0 0 18px rgba(239, 68, 68, 0.24)',
-    resourceStripBg: '#241112',
-    dockBg: 'linear-gradient(180deg, rgba(34, 15, 16, 0.96) 0%, rgba(19, 8, 9, 0.98) 100%)',
-    badgeStyle: 'border-red-500/65 bg-red-500/18 text-amber-200',
+    surfaceBg: '#1b0c0d',
+    headerBg: 'linear-gradient(90deg, #1d0b0c 0%, #331312 50%, #1d0b0c 100%)',
+    borderHex: 'rgba(239, 68, 68, 0.68)',
+    glowShadow: '0 0 22px rgba(239, 68, 68, 0.3)',
+    resourceStripBg: '#271012',
+    dockBg: 'linear-gradient(180deg, rgba(38, 16, 17, 0.96) 0%, rgba(19, 8, 9, 0.98) 100%)',
+    badgeStyle: 'border-red-500/70 bg-red-500/20 text-amber-200',
+    railGradient: 'linear-gradient(90deg, #ef4444 0%, #f59e0b 55%, rgba(245, 158, 11, 0.1) 100%)',
+    codeTag: 'IR-FORGE',
   },
   [FactionId.PhantomOrder]: {
     factionId: FactionId.PhantomOrder,
     cssClass: 'nw-faction-void',
-    labelTh: 'VOID SYNDICATE · ECLIPSE HUD',
+    labelTh: 'VOID SYNDICATE · ECLIPSE HEX-NET',
+    techSystemNameTh: 'โครงข่ายหกเหลี่ยมพรางตัวมิติ',
+    techMotif: 'hex',
     accentHex: '#a855f7',
     secondaryHex: '#e879f9',
-    surfaceBg: '#120a1f',
-    headerBg: 'linear-gradient(90deg, #10081c 0%, #211038 50%, #10081c 100%)',
-    borderHex: 'rgba(168, 85, 247, 0.52)',
-    glowShadow: '0 0 18px rgba(168, 85, 247, 0.26)',
-    resourceStripBg: '#1a0e2e',
-    dockBg: 'linear-gradient(180deg, rgba(24, 12, 42, 0.96) 0%, rgba(12, 6, 22, 0.98) 100%)',
-    badgeStyle: 'border-purple-400/65 bg-purple-500/18 text-fuchsia-200',
+    surfaceBg: '#130922',
+    headerBg: 'linear-gradient(90deg, #120721 0%, #261042 50%, #120721 100%)',
+    borderHex: 'rgba(168, 85, 247, 0.68)',
+    glowShadow: '0 0 24px rgba(168, 85, 247, 0.32)',
+    resourceStripBg: '#1e0e35',
+    dockBg: 'linear-gradient(180deg, rgba(28, 13, 49, 0.96) 0%, rgba(13, 6, 24, 0.98) 100%)',
+    badgeStyle: 'border-purple-400/70 bg-purple-500/20 text-fuchsia-200',
+    railGradient: 'linear-gradient(90deg, #a855f7 0%, #e879f9 55%, rgba(232, 121, 249, 0.1) 100%)',
+    codeTag: 'VS-HEX',
   },
   [FactionId.CrystalSyndicate]: {
     factionId: FactionId.CrystalSyndicate,
     cssClass: 'nw-faction-titan',
-    labelTh: 'TITAN FEDERATION · IMPERIAL HUD',
-    accentHex: '#22c55e',
-    secondaryHex: '#facc15',
-    surfaceBg: '#0b1912',
-    headerBg: 'linear-gradient(90deg, #091710 0%, #132c1d 50%, #091710 100%)',
-    borderHex: 'rgba(250, 204, 21, 0.48)',
-    glowShadow: '0 0 18px rgba(34, 197, 94, 0.24)',
-    resourceStripBg: '#102418',
-    dockBg: 'linear-gradient(180deg, rgba(14, 34, 22, 0.96) 0%, rgba(7, 19, 12, 0.98) 100%)',
-    badgeStyle: 'border-emerald-400/65 bg-emerald-500/18 text-amber-200',
+    labelTh: 'TITAN FEDERATION · SOLAR CONDUIT',
+    techSystemNameTh: 'ท่อพลังงานสุริยะจักรวรรดิ',
+    techMotif: 'conduit',
+    accentHex: '#facc15',
+    secondaryHex: '#22c55e',
+    surfaceBg: '#0a1a12',
+    headerBg: 'linear-gradient(90deg, #091a11 0%, #143321 50%, #091a11 100%)',
+    borderHex: 'rgba(250, 204, 21, 0.64)',
+    glowShadow: '0 0 22px rgba(250, 204, 21, 0.28)',
+    resourceStripBg: '#0f2619',
+    dockBg: 'linear-gradient(180deg, rgba(14, 36, 23, 0.96) 0%, rgba(7, 19, 12, 0.98) 100%)',
+    badgeStyle: 'border-amber-400/70 bg-emerald-500/20 text-amber-200',
+    railGradient: 'linear-gradient(90deg, #facc15 0%, #22c55e 55%, rgba(34, 197, 94, 0.1) 100%)',
+    codeTag: 'TF-SOLAR',
   },
 };

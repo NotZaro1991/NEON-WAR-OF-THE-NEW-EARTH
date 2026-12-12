@@ -41,7 +41,7 @@ function hexToRgb(hex: string): [number, number, number] {
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 
-export const TacticalMinimap: React.FC<TacticalMinimapProps> = ({
+export const TacticalMinimap: React.FC<TacticalMinimapProps> = React.memo(({
   map,
   fogGrid,
   fogVersion,
@@ -330,4 +330,4 @@ export const TacticalMinimap: React.FC<TacticalMinimapProps> = ({
       </div>
     </div>
   );
-};
+});

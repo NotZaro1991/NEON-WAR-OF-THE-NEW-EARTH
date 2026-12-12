@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { createUnitModel } from '../game/three/ProceduralModels';
+import { animateUltraUnitRig } from '../game/three/UltraUnitRigSystem';
 import { UnitClassId } from '../game/data/unitTemplates';
 
 interface AnimatedWarBackdropProps {
@@ -88,7 +89,7 @@ export const AnimatedWarBackdrop: React.FC<AnimatedWarBackdropProps> = ({ accent
     const width = Math.max(320, host.clientWidth || window.innerWidth);
     const height = Math.max(240, host.clientHeight || window.innerHeight);
 
-    renderer.setPixelRatio(softGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.75));
+    renderer.setPixelRatio(softGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(width, height, false);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.12;
@@ -412,6 +413,7 @@ export const AnimatedWarBackdrop: React.FC<AnimatedWarBackdropProps> = ({ accent
     let rafId = 0;
     let swTimerId = 0;
     let lastTime = performance.now();
+    let lastRenderTime = 0;
     let elapsed = 0;
     let tracerTimer = 0.25;
     let beamTimer = 2.6;
@@ -429,7 +431,12 @@ export const AnimatedWarBackdrop: React.FC<AnimatedWarBackdropProps> = ({ accent
 
     const tick = (now: number) => {
       if (disposed) return;
-      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+      if (document.hidden || now - lastRenderTime < 32) {
+        scheduleNext();
+        return;
+      }
+      lastRenderTime = now;
+      const dt = Math.min(0.06, Math.max(0.001, (now - lastTime) / 1000));
       lastTime = now;
       elapsed += dt;
 
@@ -458,6 +465,15 @@ export const AnimatedWarBackdrop: React.FC<AnimatedWarBackdropProps> = ({ accent
         if (spin) {
           spin.rotation.y += dt * 3.5;
         }
+        animateUltraUnitRig(u.mesh, {
+          dt,
+          timeSec: elapsed + u.phase,
+          speed: 0.5,
+          isMoving: false,
+          isInCombat: true,
+          recoil: Math.max(0, Math.sin(elapsed * 2.2 + u.phase) - 0.75),
+          lodDetail: 'medium',
+        });
       }
 
       // Patrolling overhead aircraft
@@ -472,6 +488,15 @@ export const AnimatedWarBackdrop: React.FC<AnimatedWarBackdropProps> = ({ accent
         const nz = Math.sin(nextAng) * craft.radiusZ - 5;
         craft.root.position.set(x, y, z);
         craft.root.lookAt(nx, y, nz);
+        animateUltraUnitRig(craft.root, {
+          dt,
+          timeSec: elapsed + craft.phase,
+          speed: 3.4,
+          isMoving: true,
+          isInCombat: true,
+          recoil: 0,
+          lodDetail: 'medium',
+        });
         const spin = craft.root.userData.spinPart as THREE.Object3D | undefined;
         if (spin) spin.rotation.y += dt * 14;
       }
@@ -595,11 +620,15 @@ export const AnimatedWarBackdrop: React.FC<AnimatedWarBackdropProps> = ({ accent
 
       scene.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {
-          obj.geometry?.dispose();
+          if (obj.geometry && !obj.geometry.userData?.sharedResource) {
+            obj.geometry.dispose();
+          }
           if (Array.isArray(obj.material)) {
-            obj.material.forEach((m) => m.dispose());
-          } else {
-            obj.material?.dispose();
+            obj.material.forEach((m) => {
+              if (!m.userData?.sharedResource) m.dispose();
+            });
+          } else if (obj.material && !obj.material.userData?.sharedResource) {
+            obj.material.dispose();
           }
         }
       });
